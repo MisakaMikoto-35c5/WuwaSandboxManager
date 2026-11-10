@@ -15,36 +15,257 @@ using Xunit;
 namespace Wsm.Tests.Hcs;
 
 /// <summary>
-/// Unit tests for <see cref="HcsSandboxEngine"/>'s compute-system handle
-/// lifetime (M1) and runtime reporting (N8), using fakes for the native HCS
-/// surface.
+/// Unit tests for <see cref="HcsSandboxEngine"/>'s container lifecycle and
+/// runtime reporting (M1, N8), using fakes for the native HCS and CMS
+/// surfaces.
+/// <para>
+/// A new instance is created through the Container Management Service
+/// (<see cref="ICmsClient"/>): the engine never creates or starts a compute
+/// system itself, because a directly started guest resets during
+/// specialization on this platform. The container session owns the compute
+/// system for the instance's whole lifetime and is released on stop.
+/// </para>
 /// </summary>
 public sealed class HcsSandboxEngineTests
 {
     [Fact]
-    public async Task Start_holds_the_system_handle_until_stop()
+    public async Task Start_creates_the_container_through_cms_and_never_creates_a_compute_system()
     {
         var hcs = new FakeHcsClient();
-        var engine = CreateEngine(hcs, out var checkpoints);
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
 
         var id = SandboxInstanceId.New();
         await engine.StartAsync(Request(id));
 
-        // The handle must still be open after Start returns; the engine keeps
-        // the compute system reachable for the instance's whole lifetime.
-        Assert.NotNull(hcs.LastHandle);
-        Assert.False(hcs.LastHandle!.Disposed);
-        Assert.Contains(id.ToString(), hcs.Started);
+        // The container is created and started through CMS. The engine must not
+        // create or start a compute system itself: a directly started guest
+        // resets during specialization on this platform, so there is no cold
+        // start to fall back to.
+        Assert.Single(cms.Started);
+        Assert.Equal(id.ToString(), cms.Started[0].ContainerId);
+        Assert.Empty(hcs.Created);
+        Assert.Empty(hcs.Started);
+        Assert.Empty(hcs.Opened);
+    }
+
+    [Fact]
+    public async Task Start_holds_the_container_session_until_stop()
+    {
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
+
+        var id = SandboxInstanceId.New();
+        await engine.StartAsync(Request(id));
+
+        // The container handle owns the compute system the platform created for
+        // it, so it must still be open once Start returns.
+        var session = cms.LastSession;
+        Assert.NotNull(session);
+        Assert.False(session!.Disposed);
 
         await engine.StopAsync(id);
 
-        // Stopping requests a graceful shutdown first; the handle is released
-        // only once the compute system is gone, and a system that shuts down
-        // cleanly is never terminated.
+        // Releasing the container handle is what stops the sandbox; it happens
+        // on stop, not before.
+        Assert.True(session.Disposed);
+    }
+
+    [Fact]
+    public async Task Stop_releases_the_container_and_waits_for_the_compute_system_to_go_away()
+    {
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
+
+        var id = SandboxInstanceId.New();
+        await engine.StartAsync(Request(id));
+
+        await engine.StopAsync(id);
+
+        // Releasing the container is the stop: the platform tears the container
+        // (and its compute system) down itself, so the engine does not
+        // terminate the system behind the platform's back.
+        Assert.True(cms.LastSession!.Disposed);
+        Assert.Empty(hcs.Terminated);
+    }
+
+    [Fact]
+    public async Task Stop_terminates_a_container_that_survives_the_release()
+    {
+        var hcs = new FakeHcsClient { ContainerReleaseKeepsSystem = true };
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
+        engine.StoppedPollTimeout = TimeSpan.FromMilliseconds(100);
+        engine.StoppedPollInterval = TimeSpan.FromMilliseconds(20);
+        engine.TerminatedPollTimeout = TimeSpan.FromMilliseconds(100);
+
+        var id = SandboxInstanceId.New();
+        await engine.StartAsync(Request(id));
+
+        await engine.StopAsync(id);
+
+        // A container that outlives the release is escalated to an explicit
+        // terminate, so a live VM is never reported as stopped.
+        Assert.True(cms.LastSession!.Disposed);
+        Assert.Contains(id.ToString(), hcs.Terminated);
+    }
+
+    [Fact]
+    public async Task Start_provisions_the_guest_account_on_the_cms_container()
+    {
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
+
+        var id = SandboxInstanceId.New();
+        var runtime = await engine.StartAsync(Request(id));
+
+        // The container id is the id of the compute system the platform created
+        // for it, so the guest set-up runs through the same guest-exec path as
+        // before and the credential still travels with the runtime.
+        Assert.Equal("WDAGUtilityAccount", runtime.UserName);
+        Assert.False(string.IsNullOrEmpty(runtime.Password));
+        Assert.Contains(hcs.Processes, command => command.StartsWith("net user WDAGUtilityAccount "));
+        Assert.Contains(hcs.Processes, command => command == "net user WDAGUtilityAccount /active:yes");
+        Assert.Contains(hcs.Processes, command => command.Contains("wcsetupagent.exe AddUserToAdminGroup"));
+    }
+
+    [Fact]
+    public async Task Start_passes_the_recipe_memory_and_networking_to_cms()
+    {
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
+
+        var id = SandboxInstanceId.New();
+        var request = Request(id) with
+        {
+            Recipe = SandboxRecipe.Default with
+            {
+                Memory = new SandboxMemoryConfiguration(2048),
+                Networking = NetworkingMode.Disabled,
+            },
+        };
+
+        await engine.StartAsync(request);
+
+        Assert.Equal(2048u, cms.Started[0].MemoryMb);
+        Assert.False(cms.Started[0].NetworkingEnabled);
+        Assert.True(cms.Timeouts[0] > TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task Start_does_not_fall_back_to_a_direct_cold_start_when_cms_fails()
+    {
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs)
+        {
+            StartThrows = new SandboxBackendException(
+                "CMS 'CmsStartActivityAsync' failed with HRESULT 0x80370106.",
+                unchecked((int)0x80370106)),
+        };
+        var engine = CreateEngine(hcs, cms, out _);
+
+        var id = SandboxInstanceId.New();
+
+        var ex = await Assert.ThrowsAsync<SandboxBackendException>(() => engine.StartAsync(Request(id)));
+
+        // The CMS failure is reported as it is, with its HRESULT intact.
+        Assert.Equal(unchecked((int)0x80370106), ex.HResult);
+        Assert.Contains("CMS", ex.Message);
+
+        // There is no fallback to a direct HCS cold start: the guest resets
+        // during specialization that way.
+        Assert.Empty(hcs.Created);
+        Assert.Empty(hcs.Started);
+        Assert.Empty(hcs.Opened);
+    }
+
+    [Fact]
+    public async Task Start_adopts_a_running_compute_system_without_creating_a_container()
+    {
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
+
+        var id = SandboxInstanceId.New();
+        hcs.MarkExisting(id.ToString());
+
+        var runtime = await engine.StartAsync(Request(id));
+
+        // A system that is already running (typically a container another
+        // process owns) is adopted through HCS, not started again.
+        Assert.Empty(cms.Started);
+        Assert.Contains(id.ToString(), hcs.Opened);
+        Assert.Equal("WDAGUtilityAccount", runtime.UserName);
+        Assert.False(string.IsNullOrEmpty(runtime.Password));
+        Assert.Contains(hcs.Processes, command => command.StartsWith("net user WDAGUtilityAccount "));
+
+        await engine.StopAsync(id);
+        Assert.True(hcs.LastHandle!.Disposed);
         Assert.Contains(id.ToString(), hcs.ShutdownRequested);
-        Assert.True(hcs.LastHandle.Disposed);
-        Assert.Contains(id.ToString(), checkpoints.Released);
         Assert.DoesNotContain(id.ToString(), hcs.Terminated);
+    }
+
+    [Fact]
+    public async Task Start_prepares_the_user_data_storage_without_attaching_it_to_the_container()
+    {
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
+
+        var id = SandboxInstanceId.New();
+        await engine.StartAsync(Request(id));
+
+        var storage = Path.Combine(Path.GetTempPath(), "wsm-test-" + id);
+
+        // The data preparation still happens (the storage directory is created
+        // and is cleaned up on delete), but a CMS container runs the platform's
+        // own storage: the files are not attached to the guest, so nothing is
+        // granted to the compute system for them.
+        Assert.True(File.Exists(Path.Combine(storage, "sandbox.vhdx")));
+        Assert.Empty(hcs.Granted);
+    }
+
+    [Fact]
+    public void Capabilities_do_not_claim_what_a_cms_container_cannot_deliver()
+    {
+        var engine = CreateEngine(new FakeHcsClient(), new FakeCmsClient(), out _);
+
+        var capabilities = engine.Capabilities;
+
+        // The container's guest OS, its storage and its CPU count come from the
+        // platform's runtime template, and checkpoints are not implemented for
+        // it — claiming otherwise would be a silent lie.
+        Assert.False(capabilities.SupportsCustomStorageLocation);
+        Assert.False(capabilities.SupportsCustomBaseImage);
+        Assert.False(capabilities.SupportsCpuConfiguration);
+        Assert.False(capabilities.SupportsCheckpoints);
+
+        // Guest process execution and enumeration do work on the container.
+        Assert.True(capabilities.SupportsProcessExecution);
+        Assert.True(capabilities.SupportsEnumeration);
+        Assert.True(capabilities.SupportsMultipleInstances);
+    }
+
+    [Fact]
+    public async Task Checkpoints_are_refused_for_a_cms_managed_container()
+    {
+        var engine = CreateEngine(new FakeHcsClient(), new FakeCmsClient(), out _);
+
+        var id = SandboxInstanceId.New();
+        var checkpoint = new SandboxCheckpoint(
+            Guid.NewGuid(), "snapshot", SandboxCheckpointType.FullState, "state.vmrs", DateTimeOffset.UtcNow);
+
+        // Saving would capture a container the engine cannot restore, and
+        // restoring one would need a direct HCS start, which resets the guest.
+        await Assert.ThrowsAsync<SandboxNotSupportedException>(
+            () => engine.SaveCheckpointAsync(id, "snapshot", SandboxCheckpointType.FullState));
+        await Assert.ThrowsAsync<SandboxNotSupportedException>(
+            () => engine.RestoreCheckpointAsync(id, checkpoint));
+        Assert.Empty(await engine.ListCheckpointsAsync(id));
     }
 
     [Fact]
@@ -103,116 +324,7 @@ public sealed class HcsSandboxEngineTests
     }
 
     [Fact]
-    public async Task Start_grants_vm_access_to_every_storage_file_including_the_base_disk()
-    {
-        var hcs = new FakeHcsClient();
-        var engine = CreateEngine(hcs, out _);
-
-        var id = SandboxInstanceId.New();
-        await engine.StartAsync(Request(id));
-
-        var storage = Path.Combine(Path.GetTempPath(), "wsm-test-" + id);
-
-        // The parent base copy was the file that was previously never granted;
-        // under the per-user Documents location its absence made Start fail
-        // with 0xC03A0016.
-        Assert.Contains(Path.Combine(storage, "sandbox.base.vhdx"), hcs.Granted);
-        Assert.Contains(Path.Combine(storage, "sandbox.vhdx"), hcs.Granted);
-        Assert.Contains(Path.Combine(storage, "sandbox.vmgs"), hcs.Granted);
-
-        // The crash-dump placeholder is covered by directory enumeration.
-        Assert.Contains(Path.Combine(storage, id + ".dmp"), hcs.Granted);
-
-        // The directory itself is granted best-effort.
-        Assert.Contains(storage, hcs.Granted);
-    }
-
-    [Fact]
-    public async Task Start_surfaces_a_failed_storage_grant_and_releases_the_handle()
-    {
-        var hcs = new FakeHcsClient();
-        var engine = CreateEngine(hcs, out _);
-
-        var id = SandboxInstanceId.New();
-        var baseDisk = Path.Combine(Path.GetTempPath(), "wsm-test-" + id, "sandbox.base.vhdx");
-        hcs.FailGrantFor = path => string.Equals(path, baseDisk, StringComparison.OrdinalIgnoreCase);
-
-        var ex = await Assert.ThrowsAsync<SandboxBackendException>(() => engine.StartAsync(Request(id)));
-
-        Assert.Contains("sandbox.base.vhdx", ex.Message);
-        Assert.NotNull(hcs.LastHandle);
-        Assert.True(hcs.LastHandle!.Disposed);
-        Assert.DoesNotContain(id.ToString(), hcs.Started);
-    }
-
-    [Fact]
-    public async Task Start_provisions_the_guest_account_and_reports_the_credential()
-    {
-        var hcs = new FakeHcsClient();
-        var engine = CreateEngine(hcs, out _);
-
-        var id = SandboxInstanceId.New();
-        var runtime = await engine.StartAsync(Request(id));
-
-        // The account is activated with a deterministic password (derived from the
-        // sandbox id) and the credential travels with the runtime: the RDP client
-        // must supply it or the WDAG guest stays at its logon screen (black desktop).
-        Assert.Equal("WDAGUtilityAccount", runtime.UserName);
-        Assert.False(string.IsNullOrEmpty(runtime.Password));
-        Assert.Contains(hcs.Processes, command => command.StartsWith("net user WDAGUtilityAccount "));
-        Assert.Contains(hcs.Processes, command => command == "net user WDAGUtilityAccount /active:yes");
-    }
-
-    [Fact]
-    public async Task Start_uses_the_recipe_account_password_when_supplied()
-    {
-        var hcs = new FakeHcsClient();
-        var engine = CreateEngine(hcs, out _);
-
-        var id = SandboxInstanceId.New();
-        var request = Request(id) with
-        {
-            Recipe = SandboxRecipe.Default with { AccountPassword = "Sup3rSecret!" },
-        };
-
-        var runtime = await engine.StartAsync(request);
-
-        Assert.Equal("Sup3rSecret!", runtime.Password);
-        Assert.Contains(hcs.Processes, command => command.Contains("Sup3rSecret!"));
-    }
-
-    [Fact]
-    public async Task Start_adopts_an_already_running_system_instead_of_faulting()
-    {
-        var hcs = new FakeHcsClient { CreateThrows = true };
-        var engine = CreateEngine(hcs, out _);
-
-        var id = SandboxInstanceId.New();
-        var runtime = await engine.StartAsync(Request(id));
-
-        // A running system (e.g. held by `wsm host` in another process) is
-        // adopted rather than reported as "already exists": no start, no guest
-        // re-provisioning, and the caller still gets a usable runtime with the
-        // credential re-applied (it is never persisted anywhere).
-        Assert.Contains(id.ToString(), hcs.Opened);
-        Assert.Empty(hcs.Started);
-        Assert.Equal("WDAGUtilityAccount", runtime.UserName);
-        Assert.False(string.IsNullOrEmpty(runtime.Password));
-        Assert.Contains(hcs.Processes, command => command.StartsWith("net user WDAGUtilityAccount "));
-        Assert.NotNull(hcs.LastHandle);
-        Assert.False(hcs.LastHandle!.Disposed);
-
-        // Stopping the adopted system uses the same deterministic sequence:
-        // shutdown first (the system goes away), the handle released last, and
-        // no terminate when the graceful path works.
-        await engine.StopAsync(id);
-        Assert.True(hcs.LastHandle.Disposed);
-        Assert.Contains(id.ToString(), hcs.ShutdownRequested);
-        Assert.DoesNotContain(id.ToString(), hcs.Terminated);
-    }
-
-    [Fact]
-    public async Task Start_attaches_an_hns_endpoint_and_stop_removes_it()
+    public async Task Start_creates_no_hns_endpoint_for_a_cms_container()
     {
         var hcs = new FakeHcsClient();
         var engine = CreateEngine(hcs, out _, out var network);
@@ -220,17 +332,17 @@ public sealed class HcsSandboxEngineTests
         var id = SandboxInstanceId.New();
         await engine.StartAsync(Request(id));
 
-        // The endpoint name is deterministic so Stop (and later processes) can
-        // find it again; a stale endpoint from an earlier run is deleted first.
-        var expectedName = $"wsm-{id.Value:N}";
-        Assert.Contains(expectedName, network.CreatedEndpointNames);
-        Assert.Contains(expectedName, network.DeletedEndpointNames);
+        // The container's NIC comes from the platform's runtime template, so the
+        // engine does not create an endpoint of its own: one that is not
+        // attached to the guest would only misreport the guest's address.
+        Assert.Empty(network.CreatedEndpointNames);
 
         await engine.StopAsync(id);
 
-        // Stop created no new endpoint, but deleted ours once more (the create
-        // path's stale cleanup and the stop cleanup both go by name).
-        Assert.Equal(2, network.DeletedEndpointNames.Count(name => name == expectedName));
+        // Nothing was created; the stop still removes the deterministic name an
+        // older version of the engine may have left behind.
+        Assert.Contains($"wsm-{id.Value:N}", network.DeletedEndpointNames);
+        Assert.Empty(network.CreatedEndpointNames);
     }
 
     [Fact]
@@ -276,9 +388,10 @@ public sealed class HcsSandboxEngineTests
         Assert.DoesNotContain(hcs.Processes, command => command.Contains("netsh advfirewall"));
         Assert.DoesNotContain(hcs.Processes, command => command.Contains("termservice"));
 
-        // The NIC is still attached: guest networking (internet access) is
-        // governed by the Networking setting, not by the RDP transport.
-        Assert.NotEmpty(network.CreatedEndpointNames);
+        // The container still has the NIC of the platform's runtime template;
+        // guest networking is governed by the recipe's Networking setting, not
+        // by the RDP transport.
+        Assert.Empty(network.CreatedEndpointNames);
     }
 
     [Fact]
@@ -321,28 +434,31 @@ public sealed class HcsSandboxEngineTests
                 ? "    ContainerMode    REG_DWORD    0x0\r\n"
                 : null,
             // The guest dies mid-revert: the failure must run the same cleanup
-            // as the TCP branch (stop, handle, endpoint) before escaping.
+            // as the TCP branch (stop, container release, endpoint) before
+            // escaping.
             FailRunProcessFor = command => command.Contains("net stop termservice"),
         };
-        var engine = CreateEngine(hcs, out _, out var network);
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _, out var network);
 
         var id = SandboxInstanceId.New();
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => engine.StartAsync(Request(id)));
 
-        Assert.Contains(id.ToString(), hcs.ShutdownRequested);
-        Assert.NotNull(hcs.LastHandle);
-        Assert.True(hcs.LastHandle!.Disposed);
-
-        var expectedName = $"wsm-{id.Value:N}";
-        Assert.Equal(2, network.DeletedEndpointNames.Count(name => name == expectedName));
+        // The container handle is released — that is what stops the container —
+        // and the deterministic endpoint name an older version may have left
+        // behind is removed as well.
+        Assert.NotNull(cms.LastSession);
+        Assert.True(cms.LastSession!.Disposed);
+        Assert.Contains($"wsm-{id.Value:N}", network.DeletedEndpointNames);
     }
 
     [Fact]
     public async Task Start_with_tcp_transport_fails_when_the_guest_listener_never_comes_up()
     {
         var hcs = new FakeHcsClient();
-        var engine = CreateEngine(hcs, out _, out var network);
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _, out var network);
 
         var id = SandboxInstanceId.New();
 
@@ -352,16 +468,11 @@ public sealed class HcsSandboxEngineTests
         await Assert.ThrowsAsync<SandboxBackendException>(
             () => engine.StartAsync(Request(id, transport: RdpTransportKind.Tcp)));
 
-        // The guest booted before TCP failed: cleanup is the deterministic stop
-        // (shutdown), then the handle, then the endpoint — dropping the handle
-        // alone would leave the VM running with its NIC detached.
-        Assert.Contains(id.ToString(), hcs.ShutdownRequested);
-        Assert.NotNull(hcs.LastHandle);
-        Assert.True(hcs.LastHandle!.Disposed);
-
-        // The stale-endpoint delete at create plus the failure cleanup.
-        var expectedName = $"wsm-{id.Value:N}";
-        Assert.Equal(2, network.DeletedEndpointNames.Count(name => name == expectedName));
+        // The container booted before TCP failed: cleanup releases the container
+        // (which is what stops it) and leaves no live VM behind.
+        Assert.NotNull(cms.LastSession);
+        Assert.True(cms.LastSession!.Disposed);
+        Assert.Contains($"wsm-{id.Value:N}", network.DeletedEndpointNames);
     }
 
     [Fact]
@@ -371,12 +482,13 @@ public sealed class HcsSandboxEngineTests
         {
             // Reach the registry-rewrite stage: DHCP answered…
             StandardOutputFor = command => command.Contains("ipconfig")
-                ? "   IPv4 Address. . . . . . . . . . . : 172.21.95.199\r\n"
+                ? "   IPv4 Address. . . . . . . . . . . . : 172.21.95.199\r\n"
                 : null,
             // …then the guest died mid-setup.
             FailRunProcessFor = command => command.Contains("ContainerMode"),
         };
-        var engine = CreateEngine(hcs, out _, out var network);
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _, out var network);
 
         var id = SandboxInstanceId.New();
 
@@ -385,19 +497,17 @@ public sealed class HcsSandboxEngineTests
         await Assert.ThrowsAsync<InvalidOperationException>(
             () => engine.StartAsync(Request(id, transport: RdpTransportKind.Tcp)));
 
-        Assert.Contains(id.ToString(), hcs.ShutdownRequested);
-        Assert.NotNull(hcs.LastHandle);
-        Assert.True(hcs.LastHandle!.Disposed);
-
-        var expectedName = $"wsm-{id.Value:N}";
-        Assert.Equal(2, network.DeletedEndpointNames.Count(name => name == expectedName));
+        Assert.NotNull(cms.LastSession);
+        Assert.True(cms.LastSession!.Disposed);
+        Assert.Contains($"wsm-{id.Value:N}", network.DeletedEndpointNames);
     }
 
     [Fact]
     public async Task Start_with_tcp_transport_and_networking_disabled_fails_fast()
     {
         var hcs = new FakeHcsClient();
-        var engine = CreateEngine(hcs, out _, out var network);
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _, out var network);
 
         var id = SandboxInstanceId.New();
         var request = Request(id) with
@@ -414,15 +524,18 @@ public sealed class HcsSandboxEngineTests
 
         Assert.Empty(network.CreatedEndpointNames);
         Assert.Empty(hcs.Started);
+        Assert.Empty(cms.Started);
     }
 
     [Fact]
     public async Task Adopted_system_with_tcp_transport_fails_when_no_listener()
     {
-        var hcs = new FakeHcsClient { CreateThrows = true };
-        var engine = CreateEngine(hcs, out _);
+        var hcs = new FakeHcsClient();
+        var cms = new FakeCmsClient(hcs);
+        var engine = CreateEngine(hcs, cms, out _);
 
         var id = SandboxInstanceId.New();
+        hcs.MarkExisting(id.ToString());
 
         // The running system was started without TCP (e.g. by another process
         // in pipe mode): adopting it cannot satisfy the requested transport.
@@ -431,14 +544,18 @@ public sealed class HcsSandboxEngineTests
 
         Assert.NotNull(hcs.LastHandle);
         Assert.True(hcs.LastHandle!.Disposed);
+        Assert.Empty(cms.Started);
     }
 
     [Fact]
-    public async Task Stop_throws_and_keeps_the_endpoint_when_the_system_survives_terminate()
+    public async Task Stop_throws_when_the_system_survives_terminate()
     {
-        var hcs = new FakeHcsClient { ShutdownStopsSystem = false, TerminateStopsSystem = false };
+        var hcs = new FakeHcsClient
+        {
+            ContainerReleaseKeepsSystem = true,
+            TerminateStopsSystem = false,
+        };
         var engine = CreateEngine(hcs, out _, out var network);
-        engine.ShutdownWaitTimeout = TimeSpan.FromMilliseconds(50);
         engine.StoppedPollTimeout = TimeSpan.FromMilliseconds(100);
         engine.StoppedPollInterval = TimeSpan.FromMilliseconds(20);
         engine.TerminatedPollTimeout = TimeSpan.FromMilliseconds(100);
@@ -453,10 +570,9 @@ public sealed class HcsSandboxEngineTests
 
         Assert.Contains(id.ToString(), hcs.Terminated);
 
-        // The endpoint belongs to the still-running VM; deleting it would
-        // detach the NIC of a system that is still alive. The single recorded
-        // delete is the create path's stale-endpoint cleanup.
-        Assert.Equal(1, network.DeletedEndpointNames.Count(name => name == $"wsm-{id.Value:N}"));
+        // The engine owns no endpoint for the container, so there is none to
+        // detach from the still-running VM: the stop failed before the cleanup.
+        Assert.Empty(network.DeletedEndpointNames);
     }
 
     [Fact]
@@ -468,7 +584,6 @@ public sealed class HcsSandboxEngineTests
         // HNS endpoint's MAC instead of taking the first non-APIPA address.
         var hcs = new FakeHcsClient
         {
-            CreateThrows = true,
             StandardOutputFor = command => command.Contains("ipconfig")
                 ? "\r\nEthernet adapter Ethernet0:\r\n\r\n" +
                   "   Physical Address. . . . . . . . . . . : 00-15-5D-99-99-99\r\n" +
@@ -501,7 +616,6 @@ public sealed class HcsSandboxEngineTests
     {
         var hcs = new FakeHcsClient
         {
-            CreateThrows = true,
             StandardOutputFor = command => command.Contains("ipconfig")
                 ? "   IPv4 Address. . . . . . . . . . . . : 172.21.95.238\r\n"
                 : command.Contains("netstat")
@@ -585,13 +699,26 @@ public sealed class HcsSandboxEngineTests
         FakeHcsClient hcs,
         out FakeCheckpoints checkpoints,
         out FakeHnsNetworkService network)
+        => CreateEngine(hcs, new FakeCmsClient(hcs), out checkpoints, out network);
+
+    private static HcsSandboxEngine CreateEngine(
+        FakeHcsClient hcs,
+        FakeCmsClient cms,
+        out FakeCheckpoints checkpoints)
+        => CreateEngine(hcs, cms, out checkpoints, out _);
+
+    private static HcsSandboxEngine CreateEngine(
+        FakeHcsClient hcs,
+        FakeCmsClient cms,
+        out FakeCheckpoints checkpoints,
+        out FakeHnsNetworkService network)
     {
         checkpoints = new FakeCheckpoints();
         network = new FakeHnsNetworkService();
         var engine = new HcsSandboxEngine(
             hcs,
+            cms,
             new FakeLayout(),
-            new FakeJson(),
             new FakeStorage(),
             checkpoints,
             network,
@@ -627,9 +754,90 @@ public sealed class HcsSandboxEngineTests
         public void Dispose() => Disposed = true;
     }
 
+    /// <summary>
+    /// A CMS client that hands out a fake container session and records what
+    /// the engine asked for. The session models the platform's contract: the
+    /// container handle owns the compute system, so releasing it takes the
+    /// system with it.
+    /// </summary>
+    private sealed class FakeCmsClient : ICmsClient
+    {
+        private readonly FakeHcsClient? _hcs;
+
+        public FakeCmsClient(FakeHcsClient? hcs = null) => _hcs = hcs;
+
+        /// <summary>The options every started container was created with.</summary>
+        public List<CmsStartOptions> Started { get; } = new();
+
+        /// <summary>The start timeout the engine asked for.</summary>
+        public List<TimeSpan> Timeouts { get; } = new();
+
+        /// <summary>When set, <see cref="Start"/> throws it.</summary>
+        public Exception? StartThrows { get; set; }
+
+        /// <summary>The session handed out by the last successful start.</summary>
+        public FakeCmsContainerSession? LastSession { get; private set; }
+
+        public ICmsContainerSession Start(
+            CmsStartOptions options,
+            TimeSpan timeout,
+            CancellationToken cancellationToken = default)
+        {
+            Started.Add(options);
+            Timeouts.Add(timeout);
+
+            if (StartThrows is not null)
+            {
+                throw StartThrows;
+            }
+
+            LastSession = new FakeCmsContainerSession(options.ContainerId, _hcs);
+
+            // The platform creates the compute system under the container id, so
+            // the system is visible to HCS (and to other processes) from now on.
+            _hcs?.MarkExisting(options.ContainerId);
+
+            return LastSession;
+        }
+    }
+
+    private sealed class FakeCmsContainerSession : ICmsContainerSession
+    {
+        private readonly FakeHcsClient? _hcs;
+        private bool _disposed;
+
+        public FakeCmsContainerSession(string containerId, FakeHcsClient? hcs)
+        {
+            ContainerId = containerId;
+            _hcs = hcs;
+        }
+
+        public string ContainerId { get; }
+
+        public bool Disposed { get; private set; }
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            Disposed = true;
+
+            // Releasing the container handle is what stops the compute system
+            // the platform created for it.
+            _hcs?.ReleaseContainer(ContainerId);
+        }
+    }
+
     private sealed class FakeHcsClient : IHcsClient
     {
         public List<string> Started { get; } = new();
+
+        /// <summary>Compute systems created through <see cref="Create"/>.</summary>
+        public List<string> Created { get; } = new();
 
         public List<string> Terminated { get; } = new();
 
@@ -648,15 +856,18 @@ public sealed class HcsSandboxEngineTests
         /// </summary>
         public bool TerminateStopsSystem { get; set; } = true;
 
+        /// <summary>
+        /// When true, releasing the CMS container does not take the compute
+        /// system with it (the platform would normally delete it).
+        /// </summary>
+        public bool ContainerReleaseKeepsSystem { get; set; }
+
         public List<string> Granted { get; } = new();
 
         /// <summary>When set, a grant whose path matches throws.</summary>
         public Func<string, bool>? FailGrantFor { get; set; }
 
         public TrackingHandle? LastHandle { get; private set; }
-
-        /// <summary>When set, <see cref="Create"/> throws "already exists".</summary>
-        public bool CreateThrows { get; set; }
 
         public List<string> Opened { get; } = new();
 
@@ -690,16 +901,29 @@ public sealed class HcsSandboxEngineTests
 
         private readonly HashSet<string> _existing = new(StringComparer.OrdinalIgnoreCase);
 
+        /// <summary>
+        /// Marks a compute system as already running (e.g. one another process
+        /// started and still owns), so the engine adopts it instead of creating
+        /// a container.
+        /// </summary>
+        public void MarkExisting(string id) => _existing.Add(id);
+
+        /// <summary>
+        /// Called when a CMS container handle is released: the platform deletes
+        /// the compute system it created for the container.
+        /// </summary>
+        internal void ReleaseContainer(string id)
+        {
+            if (!ContainerReleaseKeepsSystem)
+            {
+                _existing.Remove(id);
+            }
+        }
+
         public IDisposable Create(string id, string configuration)
         {
-            if (CreateThrows)
-            {
-                // "Already exists" implies the system exists.
-                _existing.Add(id);
-                throw new SandboxDomainException("A compute system with that id already exists (HcsCreateComputeSystem).");
-            }
-
             _existing.Add(id);
+            Created.Add(id);
             LastHandle = new TrackingHandle();
             return LastHandle;
         }
@@ -808,11 +1032,6 @@ public sealed class HcsSandboxEngineTests
             File.WriteAllText(baseDisk, "base");
             return new StorageLayout(storageDirectory, disk, guestState, baseDisk);
         }
-    }
-
-    private sealed class FakeJson : ISandboxVmJsonBuilder
-    {
-        public string Build(HcsSandboxDefinition definition) => "{}";
     }
 
     private sealed class FakeCheckpoints : ICheckpointService

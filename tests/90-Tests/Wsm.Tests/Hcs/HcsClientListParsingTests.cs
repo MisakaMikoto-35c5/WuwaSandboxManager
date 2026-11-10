@@ -107,6 +107,15 @@ public sealed class HcsClientListParsingTests
     }
 
     [Fact]
+    public void Already_stopped_is_not_reported_as_a_missing_system()
+    {
+        var error = HcsErrors.ToException(unchecked((int)0x80370110), "Start", null);
+
+        Assert.IsType<SandboxBackendException>(error);
+        Assert.Contains("already stopped", error.Message);
+    }
+
+    [Fact]
     public void Terminate_does_not_treat_a_stopped_registration_as_released()
     {
         var terminateCalls = 0;

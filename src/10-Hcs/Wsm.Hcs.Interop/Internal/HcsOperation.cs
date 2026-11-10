@@ -87,7 +87,7 @@ internal static class HcsErrors
     public const int HcsEHypervNotInstalled = unchecked((int)0x80370102);
     public const int HcsESystemNotFound = unchecked((int)0x8037010E);
     public const int HcsESystemAlreadyExists = unchecked((int)0x8037010F);
-    public const int HcsENotFound = unchecked((int)0x80370110);
+    public const int HcsESystemAlreadyStopped = unchecked((int)0x80370110);
     public const int HcsETerminated = unchecked((int)0x80370107);
     public const int HcsEAccessDenied = unchecked((int)0x8037011B);
     public const int HcsEOperationTimeout = unchecked((int)0xC0370104);
@@ -111,9 +111,15 @@ internal static class HcsErrors
             return new SandboxDomainException($"A compute system with that id already exists ({operationName}).{suffix}");
         }
 
-        if (hresult == HcsENotFound || hresult == HcsESystemNotFound)
+        if (hresult == HcsESystemNotFound)
         {
             return new SandboxNotFoundException($"The compute system was not found ({operationName}).{suffix}");
+        }
+
+        if (hresult == HcsESystemAlreadyStopped)
+        {
+            return new SandboxBackendException(
+                $"The compute system has already stopped ({operationName}).{suffix}", hresult);
         }
 
         if (hresult == HcsEHypervNotInstalled)

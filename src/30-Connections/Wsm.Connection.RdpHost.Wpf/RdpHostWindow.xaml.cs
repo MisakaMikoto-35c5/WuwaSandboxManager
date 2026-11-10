@@ -104,6 +104,7 @@ public partial class RdpHostWindow : Window
 
             var rdpControl = new RdpClientControl();
             rdpControl.Connected += OnSessionConnected;
+            rdpControl.LogonComplete += OnSessionLogonComplete;
             rdpControl.Disconnected += OnSessionDisconnected;
             rdpControl.FatalError += OnSessionFatalError;
             rdpControl.LogonError += OnSessionLogonError;
@@ -156,6 +157,9 @@ public partial class RdpHostWindow : Window
         UpdateToolbarState();
         Dispatcher.InvokeAsync(() => _rdpControl?.UpdateRemoteDesktopSize());
     }
+
+    private void OnSessionLogonComplete(object? sender, EventArgs e)
+        => ConnectionEventLog.Write("LogonComplete", EndpointLabel);
 
     private void OnSessionDisconnected(object? sender, RdpDisconnectEventArgs e)
     {
@@ -451,6 +455,7 @@ public partial class RdpHostWindow : Window
         if (control is not null)
         {
             control.Connected -= OnSessionConnected;
+            control.LogonComplete -= OnSessionLogonComplete;
             control.Disconnected -= OnSessionDisconnected;
             control.FatalError -= OnSessionFatalError;
             control.LogonError -= OnSessionLogonError;

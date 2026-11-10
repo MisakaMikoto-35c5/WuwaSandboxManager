@@ -63,10 +63,14 @@ public sealed class RdpClientControl : UserControl
             FatalError?.Invoke(this, args.errorCode);
         };
         _client.OnLogonError += (_, args) => LogonError?.Invoke(this, args.lError);
+        _client.OnLoginComplete += (_, _) => LogonComplete?.Invoke(this, EventArgs.Empty);
     }
 
     /// <summary>Raised when the session connects.</summary>
     public event EventHandler? Connected;
+
+    /// <summary>Raised when the guest finishes logging on.</summary>
+    public event EventHandler? LogonComplete;
 
     /// <summary>Raised when the session is disconnected (locally or remotely).</summary>
     public event EventHandler<RdpDisconnectEventArgs>? Disconnected;

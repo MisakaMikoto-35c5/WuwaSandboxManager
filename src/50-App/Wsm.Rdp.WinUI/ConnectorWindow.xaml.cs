@@ -110,6 +110,7 @@ public sealed partial class ConnectorWindow : Window
         var host = WindowNative.GetWindowHandle(this);
         var activeX = new RdpClientControl();
         activeX.Connected += OnSessionConnected;
+        activeX.LogonComplete += OnSessionLogonComplete;
         activeX.Disconnected += OnSessionDisconnected;
         activeX.FatalError += OnSessionFatalError;
         activeX.LogonError += OnSessionLogonError;
@@ -204,10 +205,18 @@ public sealed partial class ConnectorWindow : Window
 
     private void OnSessionConnected(object? sender, EventArgs e)
     {
+        ConnectionEventLog.Write("Connected", _current.ServerAddress is { Length: > 0 }
+            ? $"{_current.ServerAddress}:{_current.ServerPort}"
+            : _current.PipeName);
         SetStatus(Text("RdpConnector.Connected", "Connected"));
         UpdateToolbarState();
         PositionActiveX();
     }
+
+    private void OnSessionLogonComplete(object? sender, EventArgs e)
+        => ConnectionEventLog.Write("LogonComplete", _current.ServerAddress is { Length: > 0 }
+            ? $"{_current.ServerAddress}:{_current.ServerPort}"
+            : _current.PipeName);
 
     private void OnSessionDisconnected(object? sender, RdpDisconnectEventArgs e)
     {
@@ -462,6 +471,7 @@ public sealed partial class ConnectorWindow : Window
         if (activeX is not null)
         {
             activeX.Connected -= OnSessionConnected;
+            activeX.LogonComplete -= OnSessionLogonComplete;
             activeX.Disconnected -= OnSessionDisconnected;
             activeX.FatalError -= OnSessionFatalError;
             activeX.LogonError -= OnSessionLogonError;

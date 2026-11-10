@@ -138,12 +138,12 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
    客户端的宿主窗口只是一个"启动中"状态框：程序首窗显示后即用**空窗口区域**
    （`SetWindowRgn`，与官方客户端相同的手法）隐藏；会话断开时重新显现并给出原因。
    RAIL 启动契约与已发布应用的 `.rdp` 完全一致：预连接设置
-   `RemoteApplicationProgram`/`RemoteApplicationName`/`RemoteApplicationArgs`（+ 可选
-   登录后 `ServerStartProgram`），并请求会话壳 `alternate shell:s:rdpinit.exe`
+   `RemoteApplicationProgram`/`RemoteApplicationName`/`RemoteApplicationArgs`，
+   并请求会话壳 `alternate shell:s:rdpinit.exe`
    （`SecuredSettings3.StartProgram`）；RAIL 事件（`OnRemoteProgramResult` /
    `OnRemoteProgramDisplayed` / `OnRemoteWindowDisplayed`）驱动界面状态并写入 `rdp-events.log`。
-   诊断开关（环境变量，默认即标准契约）：`WSM_RAIL_APP=connect|start|both|none`、
-   `WSM_RAIL_SHELL=<壳|none>`。
+   该契约是固定的：启动的程序取自会话请求，会话壳恒为 `rdpinit.exe`，
+   不受任何环境变量影响（诊断开关 `WSM_RAIL_APP` / `WSM_RAIL_SHELL` 已移除）。
 
 `Wsm.Connection.RemoteApp` 保留为 **remoteapptool 风格备选套件**：生成 `.rdp`
 （`remoteapplicationmode:i:1`、`remoteapplicationprogram`、`password 51:b:<DPAPI>` 等）并由

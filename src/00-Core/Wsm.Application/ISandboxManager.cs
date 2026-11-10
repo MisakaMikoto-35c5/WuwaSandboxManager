@@ -63,7 +63,13 @@ public interface ISandboxManager
     /// is not running and <see cref="Wsm.Domain.Exceptions.SandboxNotFoundException"/>
     /// for an unknown id.
     /// </summary>
-    Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken cancellationToken = default);
+    /// <param name="mode">
+    /// The connection mode the caller is about to establish. A RemoteApp connect
+    /// replaces the guest's still-connected session — the single-session guest
+    /// refuses a RAIL logon while another session exists — and opens the guest's
+    /// RemoteApp surface; a full-desktop connect leaves both alone.
+    /// </param>
+    Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, SandboxConnectionMode mode, CancellationToken cancellationToken = default);
 
     /// <summary>Opens the user-visible session for a running instance.</summary>
     Task ConnectAsync(Guid id, SandboxConnectionMode mode, string? remoteAppProgram = null, string? remoteAppArguments = null, CancellationToken cancellationToken = default);

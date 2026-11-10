@@ -229,10 +229,18 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
         return await ResolveRuntimeAsync(instance, engine, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken cancellationToken = default)
+    public async Task<SandboxRuntimeInfo> PrepareConnectAsync(
+        Guid id, SandboxConnectionMode mode, CancellationToken cancellationToken = default)
     {
+        // A RemoteApp connect replaces whatever session the guest currently
+        // holds: the single-session guest refuses a RAIL logon while another
+        // session is connected ("too many sessions"), so the existing session
+        // must go first — exactly like the in-process Connect path does.
+        // It also opens the guest's RemoteApp surface, so the caller does not
+        // have to know the guest-side policy to launch the program.
+        var remoteApp = mode == SandboxConnectionMode.RemoteApp;
         var (_, runtime, _) = await PrepareConnectCoreAsync(
-            id, replaceActiveSessions: false, ensureRemoteAppAllowed: false, cancellationToken).ConfigureAwait(false);
+            id, replaceActiveSessions: remoteApp, ensureRemoteAppAllowed: remoteApp, cancellationToken).ConfigureAwait(false);
         return runtime;
     }
 
@@ -312,7 +320,10 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
     /// running — started by another process, or still up from before an app
     /// restart — would otherwise be reported as not-running, which hides
     /// Connect/Disconnect/Stop in the UI. Instances this process already knows
-    /// are live are left alone. Best effort: an engine that cannot enumerate
+    /// are live are left alone. The reconciled runtime is normalised exactly like
+    /// the one <see cref="ResolveRuntimeAsync"/> hands out (recipe transport and
+    /// RAIL program), so the reported runtime matches the one a connect uses.
+    /// Best effort: an engine that cannot enumerate
     /// (not elevated, unavailable) leaves the persisted state untouched.
     /// </summary>
     private async Task ReconcileLiveStatesAsync(
@@ -343,7 +354,7 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
                 }
 
                 var runtime = await engine.GetRuntimeAsync(instance.Id, cancellationToken).ConfigureAwait(false);
-                runtime = EnforceRecipeTransport(instance, engine, runtime);
+                runtime = ApplyRecipeRailProgram(instance, EnforceRecipeTransport(instance, engine, runtime));
                 if (runtime is not null)
                 {
                     instance.MarkRunning(runtime);
@@ -371,7 +382,29 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
     {
         var runtime = instance.Runtime
             ?? await engine.GetRuntimeAsync(instance.Id, cancellationToken).ConfigureAwait(false);
-        return EnforceRecipeTransport(instance, engine, runtime);
+        return ApplyRecipeRailProgram(instance, EnforceRecipeTransport(instance, engine, runtime));
+    }
+
+    /// <summary>
+    /// The recipe's RAIL program is authoritative when nothing else supplied
+    /// one. An engine can only describe the VM it finds, so a runtime probed for
+    /// a sandbox this process did not start (another process started it, or the
+    /// app restarted) comes back without the recipe's program — the RAIL
+    /// session would then fall back to the platform default instead of the
+    /// program the sandbox was configured with. A program the engine did report
+    /// is kept, and the explicit per-connect program still wins over both (see
+    /// <c>SessionLauncher</c>).
+    /// </summary>
+    private static SandboxRuntimeInfo? ApplyRecipeRailProgram(
+        SandboxInstance instance,
+        SandboxRuntimeInfo? runtime)
+    {
+        if (runtime is null || !string.IsNullOrWhiteSpace(runtime.RailProgram))
+        {
+            return runtime;
+        }
+
+        return runtime with { RailProgram = instance.Recipe.ResolvedRailProgram };
     }
 
     /// <summary>

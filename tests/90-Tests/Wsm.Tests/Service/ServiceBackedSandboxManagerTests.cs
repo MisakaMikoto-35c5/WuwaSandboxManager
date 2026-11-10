@@ -106,6 +106,37 @@ public sealed class ServiceBackedSandboxManagerTests
         Assert.Equal(0, inner.StopCalls);
     }
 
+    [Fact]
+    public async Task PrepareConnect_forwards_the_connection_mode_to_the_agent()
+    {
+        var inner = new FakeInnerManager();
+        var service = new FakeServiceClient();
+        var manager = Create(inner, service);
+
+        await manager.PrepareConnectAsync(Id, SandboxConnectionMode.RemoteApp);
+
+        // The agent owns the guest: the mode has to reach it, or the service
+        // prepares a RemoteApp connect like a full-desktop one and leaves the
+        // still-connected session in place (the guest then refuses the RAIL
+        // logon with "too many sessions").
+        Assert.Equal(SandboxConnectionMode.RemoteApp, service.PrepareConnectMode);
+        Assert.Equal(1, service.PrepareConnectCalls);
+        Assert.Equal(0, inner.PrepareConnectCalls);
+    }
+
+    [Fact]
+    public async Task PrepareConnect_forwards_the_connection_mode_to_the_in_process_manager_when_no_agent_answers()
+    {
+        var inner = new FakeInnerManager();
+        var service = new FakeServiceClient { EnsureAvailableResult = false };
+        var manager = Create(inner, service);
+
+        await manager.PrepareConnectAsync(Id, SandboxConnectionMode.RemoteApp);
+
+        Assert.Equal(0, service.PrepareConnectCalls);
+        Assert.Equal(SandboxConnectionMode.RemoteApp, inner.PrepareConnectMode);
+    }
+
     private static ServiceBackedSandboxManager Create(FakeInnerManager inner, FakeServiceClient service)
         => new(inner, service, @"C:\data", NullLogger<ServiceBackedSandboxManager>.Instance);
 
@@ -116,8 +147,14 @@ public sealed class ServiceBackedSandboxManagerTests
         public int GetCalls { get; private set; }
         public int StartCalls { get; private set; }
         public int StopCalls { get; private set; }
+        public int PrepareConnectCalls { get; private set; }
+
+        /// <summary>The connection mode the last prepare was asked for.</summary>
+        public SandboxConnectionMode? PrepareConnectMode { get; private set; }
 
         public SandboxInstanceDto StartResult { get; } = Dto();
+
+        public SandboxRuntimeInfo PrepareConnectResult { get; } = new() { SandboxId = SandboxInstanceId.From(Id) };
 
         public Task<SandboxInstanceDto> CreateAsync(string? name, SandboxRecipe recipe, SandboxEngineKind? engine = null, CancellationToken cancellationToken = default)
         {
@@ -170,8 +207,12 @@ public sealed class ServiceBackedSandboxManagerTests
         public Task<SandboxRuntimeInfo?> GetRuntimeAsync(Guid id, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
-        public Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+        public Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, SandboxConnectionMode mode, CancellationToken cancellationToken = default)
+        {
+            PrepareConnectCalls++;
+            PrepareConnectMode = mode;
+            return Task.FromResult(PrepareConnectResult);
+        }
 
         public Task ConnectAsync(Guid id, SandboxConnectionMode mode, string? remoteAppProgram = null, string? remoteAppArguments = null, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
@@ -197,9 +238,14 @@ public sealed class ServiceBackedSandboxManagerTests
         public int EnsureAvailableCalls { get; private set; }
         public int StartCalls { get; private set; }
         public int StopCalls { get; private set; }
+        public int PrepareConnectCalls { get; private set; }
+
+        /// <summary>The connection mode the last prepare was asked for.</summary>
+        public SandboxConnectionMode? PrepareConnectMode { get; private set; }
 
         public bool EnsureAvailableResult { get; set; } = true;
         public SandboxRuntimeInfo StartResult { get; set; } = new() { SandboxId = SandboxInstanceId.From(Id) };
+        public SandboxRuntimeInfo PrepareConnectResult { get; set; } = new() { SandboxId = SandboxInstanceId.From(Id) };
         public Exception? StartException { get; set; }
 
         public Task<bool> EnsureAvailableAsync(string? dataFolder = null, CancellationToken ct = default)
@@ -226,8 +272,12 @@ public sealed class ServiceBackedSandboxManagerTests
         public Task<SandboxRuntimeInfo?> GetRuntimeAsync(Guid id, CancellationToken ct = default)
             => throw new NotImplementedException();
 
-        public Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken ct = default)
-            => throw new NotImplementedException();
+        public Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, SandboxConnectionMode mode, CancellationToken ct = default)
+        {
+            PrepareConnectCalls++;
+            PrepareConnectMode = mode;
+            return Task.FromResult(PrepareConnectResult);
+        }
 
         public Task<GuestCommandResult> ExecuteAsync(Guid id, string commandLine, CancellationToken ct = default)
             => throw new NotImplementedException();

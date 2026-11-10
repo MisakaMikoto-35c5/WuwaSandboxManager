@@ -60,6 +60,12 @@ public static class WsmServiceMapping
     /// Throws <see cref="SandboxValidationException"/> for an undefined value so a
     /// malformed request never silently becomes a garbage (e.g. FullDesktop) mode.
     /// </summary>
+    /// <remarks>
+    /// The field travels on <c>StartRequest</c> and on <c>SandboxIdRequest</c>
+    /// (where <c>PrepareConnect</c> reads it). Its proto default is 0, which maps
+    /// back to <see cref="SandboxConnectionMode.FullDesktop"/>: a client that does
+    /// not send the field keeps the old full-desktop behaviour.
+    /// </remarks>
     public static SandboxConnectionMode ToSandboxConnectionMode(this int connectionMode)
     {
         if (!Enum.IsDefined(typeof(SandboxConnectionMode), connectionMode))

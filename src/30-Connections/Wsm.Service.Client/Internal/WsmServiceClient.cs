@@ -38,11 +38,23 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
     private readonly NamedPipeWsmServiceChannelFactory _channelFactory;
     private readonly IStandaloneAgentStarter _starter;
 
+    /// <summary>
+    /// Creates the gRPC client every call goes through. Settable from tests so
+    /// a test can drive the client over a fake transport and inspect the
+    /// request it puts on the wire; in production the named-pipe channel is
+    /// always used.
+    /// </summary>
+    internal Func<ProtoService.WsmServiceClient>? ClientFactory { get; set; }
+
     public WsmServiceClient(NamedPipeWsmServiceChannelFactory channelFactory, IStandaloneAgentStarter starter)
     {
         _channelFactory = channelFactory;
         _starter = starter;
     }
+
+    /// <summary>The gRPC client a call goes through.</summary>
+    private ProtoService.WsmServiceClient CreateClient()
+        => ClientFactory?.Invoke() ?? new ProtoService.WsmServiceClient(_channelFactory.Channel);
 
     public async Task<IReadOnlyList<Guid>> EnumerateAsync(CancellationToken ct = default)
     {
@@ -93,9 +105,13 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
         return string.IsNullOrEmpty(reply.VmId) ? null : reply.ToSandboxRuntimeInfo();
     }
 
-    public async Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken ct = default)
+    public async Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, SandboxConnectionMode mode, CancellationToken ct = default)
     {
-        var request = new SandboxIdRequest { SandboxId = id.ToProto() };
+        var request = new SandboxIdRequest
+        {
+            SandboxId = id.ToProto(),
+            ConnectionMode = mode.ToProto(),
+        };
 
         var reply = await InvokeAsync(
             (client, deadline, token) => client.PrepareConnectAsync(request, deadline: deadline, cancellationToken: token),
@@ -188,7 +204,7 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
     {
         try
         {
-            var client = new ProtoService.WsmServiceClient(_channelFactory.Channel);
+            var client = CreateClient();
             var deadline = DateTime.UtcNow.Add(NamedPipeWsmServiceChannelFactory.ProbeTimeout);
             await client.EnumerateAsync(new Empty(), deadline: deadline, cancellationToken: ct)
                 .ResponseAsync.ConfigureAwait(false);
@@ -224,7 +240,7 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
     {
         try
         {
-            var client = new ProtoService.WsmServiceClient(_channelFactory.Channel);
+            var client = CreateClient();
             var deadline = DateTime.UtcNow.Add(ShutdownDeadline);
             await client.ShutdownAsync(new Empty(), deadline: deadline, cancellationToken: ct)
                 .ResponseAsync.ConfigureAwait(false);
@@ -242,7 +258,7 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
         TimeSpan? timeout = null,
         bool retryOnUnavailable = true)
     {
-        var client = new ProtoService.WsmServiceClient(_channelFactory.Channel);
+        var client = CreateClient();
 
         try
         {

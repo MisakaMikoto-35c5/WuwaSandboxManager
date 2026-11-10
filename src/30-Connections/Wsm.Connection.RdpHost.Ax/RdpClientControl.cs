@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Windows.Forms;
 using AxMSTSCLib;
 using MSTSCLib;
+using Wsm.Connection.RdpBase;
 using Wsm.Connection.RdpHost;
 
 namespace Wsm.Connection.RdpHost.Ax;
@@ -78,6 +79,13 @@ public sealed class RdpClientControl : UserControl
 
     /// <summary>Set when <see cref="ConnectAsync"/> could not present the session.</summary>
     public Exception? ConnectFailure { get; private set; }
+
+    /// <summary>
+    /// The strongly typed ActiveX client. Exposed to the test project so the
+    /// settings the control applies can be asserted against the real
+    /// <c>mstscax</c> object instead of a stand-in.
+    /// </summary>
+    internal AxMsRdpClient10NotSafeForScripting Client => _client;
 
     /// <summary>Whether the session is currently connected.</summary>
     public bool IsConnected => _connected && _client.Connected != 0;
@@ -221,7 +229,16 @@ public sealed class RdpClientControl : UserControl
         base.Dispose(disposing);
     }
 
-    private void ApplySettings(RdpSessionRequest request)
+    internal void ApplySettings(RdpSessionRequest request)
+    {
+        ApplySettings(request, new AxRdpRemoteAppSettings(_client));
+    }
+
+    /// <summary>
+    /// Applies the session settings to the control, writing the RemoteApp
+    /// (RAIL) configuration through <paramref name="remoteAppSettings"/>.
+    /// </summary>
+    internal void ApplySettings(RdpSessionRequest request, IRdpRemoteAppSettings remoteAppSettings)
     {
         var advanced = _client.AdvancedSettings9;
 
@@ -285,16 +302,37 @@ public sealed class RdpClientControl : UserControl
 
         if (request.RemoteApp)
         {
-            _client.RemoteProgram3.RemoteProgramMode = true;
-
             // The WDAG guest is RemoteApp-only: it has no explorer desktop and does
             // not publish an application list, so the client must name the program
             // to start. Without it the guest tears the empty session down.
-            if (!string.IsNullOrWhiteSpace(request.RemoteAppProgram))
-            {
-                _client.RemoteProgram3.RemoteApplicationProgram = request.RemoteAppProgram;
-            }
+            //
+            // The bootstrap also asks the guest for the RemoteApp session shell
+            // (rdpinit.exe), the same contract as a published-application .rdp
+            // ("alternate shell:s:rdpinit.exe"). The shell serves the RAIL
+            // channel and starts the program named above; without it the guest
+            // runs a plain desktop session and the RAIL exec order has no
+            // server-side listener. Both are required, so a refused write aborts
+            // the session instead of degrading it into a desktop session.
+            RdpRemoteAppBootstrap.Apply(
+                remoteAppSettings,
+                request.RemoteAppProgram ?? string.Empty,
+                arguments: null);
         }
+        else
+        {
+            // A reused control must not keep the RemoteApp configuration of its
+            // previous session: a full desktop session must not ask the guest
+            // for the RemoteApp session shell.
+            RdpRemoteAppBootstrap.Clear(remoteAppSettings);
+        }
+
+        var nonScriptable = (IMsRdpClientNonScriptable7)_client.GetOcx()!;
+        nonScriptable.AllowCredentialSaving = false;
+        nonScriptable.AllowPromptingForCredentials = false;
+        nonScriptable.PromptForCredentials = false;
+        nonScriptable.PromptForCredsOnClient = false;
+        nonScriptable.WarnAboutSendingCredentials = false;
+        nonScriptable.MarkRdpSettingsSecure = true;
     }
 
     private static void SetExtended(IMsRdpExtendedSettings settings, string name, object value)

@@ -23,6 +23,13 @@ message StartRequest {
 
 message SandboxIdRequest {
   string sandbox_id = 1;
+  // The connection mode the caller is about to establish:
+  // 0 = FullDesktop, 1 = RemoteApp (matches Wsm.Domain SandboxConnectionMode).
+  // Only PrepareConnect acts on it: a RemoteApp prepare replaces the guest's
+  // still-connected session (the single-session guest refuses a RAIL logon
+  // while another session exists), a full-desktop prepare leaves it alone.
+  // The default 0 keeps the wire compatible with clients that do not send it.
+  int32 connection_mode = 2;
 }
 
 message EnumerateReply {

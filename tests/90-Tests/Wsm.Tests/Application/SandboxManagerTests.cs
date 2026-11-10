@@ -197,6 +197,88 @@ public sealed class SandboxManagerTests
     }
 
     [Fact]
+    public async Task List_fills_the_rail_program_from_the_recipe_for_a_foreign_instance()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\regedit.exe" };
+        var created = await manager.CreateAsync("Box", recipe);
+
+        // The sandbox was started by another process: the engine can only
+        // describe the live VM, so the probed runtime comes back without the
+        // recipe's RAIL program.
+        engine.RunningToReport.Add(SandboxInstanceId.From(created.Id));
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+        };
+
+        var listed = Assert.Single(await manager.ListAsync());
+
+        // The reconciled DTO must carry the same RAIL program the runtime
+        // resolution hands to a connect (ResolveRuntimeAsync).
+        Assert.Equal(SandboxState.Running, listed.State);
+        Assert.NotNull(listed.Runtime);
+        Assert.Equal(@"C:\Windows\regedit.exe", listed.Runtime!.RailProgram);
+    }
+
+    [Fact]
+    public async Task Get_fills_the_rail_program_from_the_recipe_for_a_foreign_instance()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\regedit.exe" };
+        var created = await manager.CreateAsync("Box", recipe);
+
+        engine.RunningToReport.Add(SandboxInstanceId.From(created.Id));
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+        };
+
+        var fetched = await manager.GetAsync(created.Id);
+
+        Assert.Equal(SandboxState.Running, fetched.State);
+        Assert.NotNull(fetched.Runtime);
+        Assert.Equal(@"C:\Windows\regedit.exe", fetched.Runtime!.RailProgram);
+    }
+
+    [Fact]
+    public async Task List_keeps_the_rail_program_the_engine_reported()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\regedit.exe" };
+        var created = await manager.CreateAsync("Box", recipe);
+
+        // The engine already knows the program (it started the sandbox), so its
+        // value wins over the recipe's.
+        engine.RunningToReport.Add(SandboxInstanceId.From(created.Id));
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+            RailProgram = @"C:\Windows\notepad.exe",
+        };
+
+        var listed = Assert.Single(await manager.ListAsync());
+
+        Assert.NotNull(listed.Runtime);
+        Assert.Equal(@"C:\Windows\notepad.exe", listed.Runtime!.RailProgram);
+    }
+
+    [Fact]
     public async Task Get_keeps_the_persisted_state_when_the_engine_reports_nothing()
     {
         var repository = new InMemoryRepository();
@@ -345,6 +427,134 @@ public sealed class SandboxManagerTests
     }
 
     [Fact]
+    public async Task GetRuntime_fills_the_rail_program_from_the_recipe_for_a_foreign_instance()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\regedit.exe" };
+        var created = await manager.CreateAsync("Box", recipe);
+
+        // The sandbox was started by another process: the aggregate holds no
+        // runtime and the engine can only describe the live VM, so the probed
+        // runtime comes back without the recipe's RAIL program.
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+        };
+
+        var runtime = await manager.GetRuntimeAsync(created.Id);
+
+        Assert.NotNull(runtime);
+        Assert.Equal(@"C:\Windows\regedit.exe", runtime!.RailProgram);
+    }
+
+    [Fact]
+    public async Task GetRuntime_falls_back_to_the_default_rail_program_when_the_recipe_pins_none()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default);
+
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+        };
+
+        var runtime = await manager.GetRuntimeAsync(created.Id);
+
+        Assert.NotNull(runtime);
+        Assert.Equal(SandboxRecipe.DefaultRailProgram, runtime!.RailProgram);
+    }
+
+    [Fact]
+    public async Task Connect_fills_the_rail_program_from_the_recipe_for_a_foreign_instance()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var launcher = new StubSessionLauncher();
+        var manager = Manager(repository, engine, launcher);
+
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\regedit.exe" };
+        var created = await manager.CreateAsync("Box", recipe);
+
+        // A cross-process connect (nothing cached) probes the engine, which
+        // cannot know the recipe's pinned program.
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+        };
+
+        await manager.ConnectAsync(created.Id, SandboxConnectionMode.RemoteApp);
+
+        Assert.NotNull(launcher.LastRuntime);
+        Assert.Equal(@"C:\Windows\regedit.exe", launcher.LastRuntime!.RailProgram);
+    }
+
+    [Fact]
+    public async Task Connect_keeps_the_rail_program_the_engine_reported()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var launcher = new StubSessionLauncher();
+        var manager = Manager(repository, engine, launcher);
+
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\regedit.exe" };
+        var created = await manager.CreateAsync("Box", recipe);
+
+        // The engine already knows the program (it started the sandbox), so its
+        // value wins over the recipe's.
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+            RailProgram = @"C:\Windows\notepad.exe",
+        };
+
+        await manager.ConnectAsync(created.Id, SandboxConnectionMode.RemoteApp);
+
+        Assert.NotNull(launcher.LastRuntime);
+        Assert.Equal(@"C:\Windows\notepad.exe", launcher.LastRuntime!.RailProgram);
+    }
+
+    [Fact]
+    public async Task Connect_keeps_the_explicit_program_override_ahead_of_the_recipe_program()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var launcher = new StubSessionLauncher();
+        var manager = Manager(repository, engine, launcher);
+
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\regedit.exe" };
+        var created = await manager.CreateAsync("Box", recipe);
+
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = RdpTransportKind.NamedPipe,
+        };
+
+        await manager.ConnectAsync(created.Id, SandboxConnectionMode.RemoteApp, @"C:\Windows\System32\cmd.exe");
+
+        // The per-connect program is the explicit override and stays ahead of
+        // the recipe's program.
+        Assert.Equal(@"C:\Windows\System32\cmd.exe", launcher.LastRemoteAppProgram);
+        Assert.NotNull(launcher.LastRuntime);
+        Assert.Equal(@"C:\Windows\regedit.exe", launcher.LastRuntime!.RailProgram);
+    }
+
+    [Fact]
     public void Recipe_resolves_the_default_rail_program_when_unset()
     {
         Assert.Equal(SandboxRecipe.DefaultRailProgram, SandboxRecipe.Default.ResolvedRailProgram);
@@ -449,6 +659,133 @@ public sealed class SandboxManagerTests
 
         Assert.Contains("logoff 1", engine.GuestCommands);
         Assert.Equal(created.Id, launcher.LastId!.Value.Value);
+    }
+
+    [Fact]
+    public async Task PrepareConnect_in_remote_app_mode_logs_off_the_still_connected_session()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var launcher = new StubSessionLauncher();
+        var manager = Manager(repository, engine, launcher);
+        manager.SessionReclaimPollInterval = TimeSpan.FromMilliseconds(10);
+
+        // A full-desktop session is still Active; the single-session guest
+        // refuses a RAIL logon while it exists, so a RemoteApp prepare must
+        // replace it -- exactly like the in-process Connect path does.
+        // The second table (session gone) answers the post-logoff poll.
+        engine.QwinstaTables.Enqueue(
+            " SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE\n" +
+            ">services                                            0  Disc\n" +
+            " 31c5ce94259d4006a9e4#0   WDAGUtilityAccount         1  Active\n" +
+            " 31c5ce94259d4006a9e4                            65536  Listen\n");
+        engine.QwinstaTables.Enqueue(
+            " SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE\n" +
+            ">services                                            0  Disc\n" +
+            " 31c5ce94259d4006a9e4                            65536  Listen\n");
+
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default);
+        await manager.StartAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        await manager.PrepareConnectAsync(created.Id, SandboxConnectionMode.RemoteApp);
+
+        Assert.Contains("logoff 1", engine.GuestCommands);
+    }
+
+    [Fact]
+    public async Task PrepareConnect_in_full_desktop_mode_leaves_the_connected_session_alone()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var launcher = new StubSessionLauncher();
+        var manager = Manager(repository, engine, launcher);
+
+        // A session that is still connected is the caller's own (or a concurrent
+        // connect): a full-desktop prepare must not force-disconnect it.
+        engine.QwinstaTables.Enqueue(
+            " SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE\n" +
+            ">services                                            0  Disc\n" +
+            " 31c5ce94259d4006a9e4#0                              1  Conn\n" +
+            " 31c5ce94259d4006a9e4                            65536  Listen\n");
+
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default);
+        await manager.StartAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        await manager.PrepareConnectAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        Assert.Empty(engine.GuestCommands);
+    }
+
+    [Fact]
+    public async Task PrepareConnect_in_remote_app_mode_opens_the_guest_remote_app_surface()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+
+        engine.QwinstaTables.Enqueue(
+            " SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE\n" +
+            ">services                                            0  Disc\n" +
+            " 31c5ce94259d4006a9e4                            65536  Listen\n");
+
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default);
+        await manager.StartAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        await manager.PrepareConnectAsync(created.Id, SandboxConnectionMode.RemoteApp);
+
+        // remoteapptool's server-side enablement: the allow-list check is
+        // disabled and unlisted RemoteApp programs are admitted. Without them
+        // the client's RAIL request for an arbitrary program stalls.
+        Assert.Contains(engine.GuestCommands, command =>
+            command.Contains("TSAppAllowList") && command.Contains("fDisabledAllowList"));
+        Assert.Contains(engine.GuestCommands, command =>
+            command.Contains("fAllowUnlistedRemotePrograms"));
+    }
+
+    [Fact]
+    public async Task PrepareConnect_in_full_desktop_mode_does_not_open_the_guest_remote_app_surface()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+        manager.SessionReclaimPollInterval = TimeSpan.FromMilliseconds(10);
+
+        // A disconnected leftover session is still reclaimed, so the engine
+        // does run guest commands here: the RemoteApp surface must stay
+        // closed all the same.
+        engine.QwinstaTables.Enqueue(
+            " SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE\n" +
+            ">services                                            0  Disc\n" +
+            "                                                     2  Disc\n" +
+            " 31c5ce94259d4006a9e4                            65536  Listen\n");
+        engine.QwinstaTables.Enqueue(
+            " SESSIONNAME               USERNAME                 ID  STATE   TYPE        DEVICE\n" +
+            ">services                                            0  Disc\n" +
+            " 31c5ce94259d4006a9e4                            65536  Listen\n");
+
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default);
+        await manager.StartAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        await manager.PrepareConnectAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        Assert.Contains("logoff 2", engine.GuestCommands);
+        Assert.DoesNotContain(engine.GuestCommands, command => command.Contains("fDisabledAllowList"));
+        Assert.DoesNotContain(engine.GuestCommands, command => command.Contains("fAllowUnlistedRemotePrograms"));
+    }
+
+    [Fact]
+    public async Task PrepareConnect_returns_the_live_runtime()
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default);
+        await manager.StartAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        var runtime = await manager.PrepareConnectAsync(created.Id, SandboxConnectionMode.FullDesktop);
+
+        Assert.Equal(created.Id, runtime.SandboxId.Value);
     }
 
     [Fact]

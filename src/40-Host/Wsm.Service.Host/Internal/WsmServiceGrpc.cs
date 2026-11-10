@@ -141,13 +141,22 @@ public partial class WsmServiceGrpc : WsmService.WsmServiceBase
     /// The reclaim happens here so the client's subsequent connect can launch RDP
     /// with fresh parameters; the session itself stays client-side (plan §8.5).
     /// An instance that is not running surfaces as a failed-precondition status.
+    /// <para>
+    /// The request carries the connection mode the caller is about to establish:
+    /// a RemoteApp prepare replaces the guest's still-connected session (the
+    /// single-session guest refuses a RAIL logon while another session exists)
+    /// and opens the guest's RemoteApp surface, while a full-desktop prepare
+    /// leaves both alone. The proto default is 0 (full-desktop), so a client
+    /// that does not send the mode keeps the old behaviour.
+    /// </para>
     /// </remarks>
     public override async Task<RuntimeReply> PrepareConnect(SandboxIdRequest request, ServerCallContext context)
     {
         try
         {
             var id = request.SandboxId.ToSandboxInstanceId();
-            var runtime = await _sandboxManager.PrepareConnectAsync(id.Value, context.CancellationToken);
+            var mode = request.ConnectionMode.ToSandboxConnectionMode();
+            var runtime = await _sandboxManager.PrepareConnectAsync(id.Value, mode, context.CancellationToken);
             return runtime.ToRuntimeReply();
         }
         catch (Exception ex)

@@ -35,7 +35,14 @@ public interface IWsmServiceClient
     /// missing instance surfaces as
     /// <see cref="Wsm.Domain.Exceptions.SandboxNotFoundException"/>.
     /// </summary>
-    Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken ct = default);
+    /// <param name="mode">
+    /// The connection mode the caller is about to establish. The service needs it
+    /// because it owns the guest: a RemoteApp prepare replaces the guest's
+    /// still-connected session (the single-session guest refuses a RAIL logon
+    /// while another session exists) and opens the guest's RemoteApp surface,
+    /// while a full-desktop prepare leaves both alone.
+    /// </param>
+    Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, SandboxConnectionMode mode, CancellationToken ct = default);
 
     /// <summary>Runs <paramref name="commandLine"/> in the guest and returns its result.</summary>
     Task<GuestCommandResult> ExecuteAsync(Guid id, string commandLine, CancellationToken ct = default);

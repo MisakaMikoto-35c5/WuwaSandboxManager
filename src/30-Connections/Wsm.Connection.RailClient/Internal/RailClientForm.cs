@@ -40,14 +40,6 @@ internal sealed class RailClientForm : Form
 
     private const int RemoteWindowPollMilliseconds = 500;
 
-    /// <summary>
-    /// The session shell a RemoteApp connection requests. It is the
-    /// <c>alternate shell:s:rdpinit.exe</c> of a published-application
-    /// <c>.rdp</c>: the guest's "RemoteApp Logon Application" that serves the
-    /// RAIL channel and starts the requested program.
-    /// </summary>
-    private const string RemoteAppShell = "rdpinit.exe";
-
     private readonly RailClientSessionRequest _request;
     private readonly IRdpBaseConnectorFactory _connectorFactory;
     private readonly ILogger _logger;
@@ -228,66 +220,13 @@ internal sealed class RailClientForm : Form
             // the client requests with the remoteapplicationprogram. Without the
             // rdpinit shell the guest runs a normal desktop session and the RAIL
             // exec order has no server-side listener.
-            //
-            // WSM_RAIL_SHELL / WSM_RAIL_APP are temporary experiment knobs used to
-            // isolate the guest's acceptance conditions:
-            //   WSM_RAIL_SHELL = the session shell ("" disables the alternate shell)
-            //   WSM_RAIL_APP   = connect|start|both|none (how the program is requested)
-            client.RemoteProgram3.RemoteProgramMode = true;
-            client.RemoteProgram3.RemoteApplicationName = _request.ApplicationName;
-
-            var appMode = (Environment.GetEnvironmentVariable("WSM_RAIL_APP") ?? "connect").Trim().ToLowerInvariant();
-            if (appMode is "connect" or "both")
-            {
-                client.RemoteProgram3.RemoteApplicationProgram = _request.Program;
-                if (!string.IsNullOrWhiteSpace(_request.ProgramArguments))
-                {
-                    client.RemoteProgram3.RemoteApplicationArgs = _request.ProgramArguments!;
-                }
-            }
-
-            var shell = Environment.GetEnvironmentVariable("WSM_RAIL_SHELL") ?? RemoteAppShell;
-            if (string.Equals(shell.Trim(), "none", StringComparison.OrdinalIgnoreCase))
-            {
-                shell = string.Empty;
-            }
-
-            if (!string.IsNullOrWhiteSpace(shell))
-            {
-                try
-                {
-                    client.SecuredSettings3.StartProgram = shell.Trim();
-                    _logger.LogInformation("RemoteApp session shell: {Shell}.", shell.Trim());
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Setting the RemoteApp session shell failed.");
-                }
-            }
+            ApplyRemoteAppSettings(client, _request, _logger);
+            ApplyCredentialPolicy(client);
 
             client.OnLoginComplete += (_, _) =>
             {
                 _logger.LogInformation("RemoteApp logon completed for {Endpoint} ({Program}).", EndpointLabel, _request.Program);
                 ConnectionEventLog.Write("LogonComplete", $"{EndpointLabel} (RAIL {_request.Program})");
-
-                if (appMode is "start" or "both")
-                {
-                    try
-                    {
-                        client.RemoteProgram3.ServerStartProgram(
-                            _request.Program,
-                            string.Empty,
-                            string.Empty,
-                            false,
-                            _request.ProgramArguments ?? string.Empty,
-                            false);
-                        _logger.LogInformation("ServerStartProgram requested for {Program}.", _request.Program);
-                    }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "ServerStartProgram failed for {Endpoint}.", EndpointLabel);
-                    }
-                }
             };
             client.OnRemoteProgramResult += (_, args) =>
             {
@@ -414,6 +353,61 @@ internal sealed class RailClientForm : Form
             _logger.LogError(ex, "Unable to present the RemoteApp session through mstscax; aborting.");
             Close();
         }
+    }
+
+    internal static void ApplyCredentialPolicy(AxMsRdpClient10NotSafeForScripting client)
+    {
+        var settings = (IMsRdpClientNonScriptable7)client.GetOcx()!;
+        settings.AllowCredentialSaving = false;
+        settings.AllowPromptingForCredentials = false;
+        settings.PromptForCredentials = false;
+        settings.PromptForCredsOnClient = false;
+        settings.WarnAboutSendingCredentials = false;
+        settings.MarkRdpSettingsSecure = true;
+    }
+
+    /// <summary>
+    /// Applies the RemoteApp (RAIL) bootstrap to the session control.
+    /// <para>
+    /// The RAIL contract is fixed: the guest session serves the
+    /// <c>rdpinit.exe</c> session shell and starts the program the request
+    /// names. No environment variable changes it.
+    /// </para>
+    /// </summary>
+    internal static void ApplyRemoteAppSettings(
+        AxMsRdpClient10NotSafeForScripting client,
+        RailClientSessionRequest request,
+        ILogger logger)
+    {
+        ApplyRemoteAppSettings(new AxRailRemoteAppSettings(client), request, logger);
+    }
+
+    /// <summary>
+    /// Applies the RemoteApp (RAIL) bootstrap to the session control.
+    /// <para>
+    /// The RAIL contract is fixed: the guest session serves the
+    /// <c>rdpinit.exe</c> session shell and starts the program the request
+    /// names. No environment variable changes it.
+    /// </para>
+    /// </summary>
+    internal static void ApplyRemoteAppSettings(
+        IRdpRemoteAppSettings settings,
+        RailClientSessionRequest request,
+        ILogger logger)
+    {
+        // The RAIL configuration is required: a session that cannot name the
+        // program or the session shell silently becomes a desktop session, and
+        // the RAIL exec order has no server-side listener. A refused write
+        // therefore aborts the session instead of being logged and ignored.
+        RdpRemoteAppBootstrap.Apply(
+            settings,
+            request.Program,
+            request.ProgramArguments,
+            request.ApplicationName);
+
+        logger.LogInformation(
+            "RemoteApp session shell: {Shell}.",
+            RdpRemoteAppBootstrap.RemoteAppSessionShell);
     }
 
     /// <summary>

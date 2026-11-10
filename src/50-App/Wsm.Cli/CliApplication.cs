@@ -885,12 +885,15 @@ public sealed class CliApplication
         try
         {
             // Server-side pre-connect: the agent reclaims orphaned guest
-            // sessions and returns the engine-backed live runtime. A not-running
-            // instance surfaces as the same SandboxDomainException the
-            // in-process path throws. The catch is narrowed to this call only,
-            // so a failure in the session launch below can never be misrouted
-            // into the in-process connect.
-            runtime = await service.PrepareConnectAsync(id);
+            // sessions and returns the engine-backed live runtime. The mode
+            // travels with it: the agent owns the guest and has to know whether
+            // the still-connected session must be replaced (a RemoteApp connect)
+            // or left alone (a full-desktop connect). A not-running instance
+            // surfaces as the same SandboxDomainException the in-process path
+            // throws. The catch is narrowed to this call only, so a failure in
+            // the session launch below can never be misrouted into the
+            // in-process connect.
+            runtime = await service.PrepareConnectAsync(id, mode);
         }
         catch (SandboxBackendException ex) when (!IsForced(options) && ex.HResult == WsmServiceStatus.ServerUnavailable)
         {
@@ -902,10 +905,11 @@ public sealed class CliApplication
 
         var engineKind = await ResolveEngineKindAsync(id);
 
-        // The service prepared the runtime but knows nothing about the mode: a
-        // RAIL connect must open the guest's RemoteApp surface first (see
-        // RemoteAppGuestPolicy), which the client can do through the service's
-        // in-guest command channel.
+        // The agent's prepare opens the guest's RemoteApp surface itself (it
+        // knows the mode now), but the client keeps applying the policy
+        // commands: they are idempotent, and an agent that does not know the
+        // mode yet (or a prepare that ran elsewhere) leaves the guest's
+        // surface closed.
         if (mode == SandboxConnectionMode.RemoteApp)
         {
             await EnsureGuestRemoteAppAllowedAsync(service, id);

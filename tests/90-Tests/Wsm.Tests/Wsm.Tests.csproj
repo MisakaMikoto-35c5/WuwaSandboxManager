@@ -7,7 +7,14 @@
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- The mstscax ActiveX host is a 64-bit in-proc COM server; the test host
+         must run in a 64-bit process to instantiate it. -->
+    <PlatformTarget>x64</PlatformTarget>
   </PropertyGroup>
+
+  <!-- Shared mstscax.dll interop generation (TlbImp + AxImp), so the tests can
+       reference the real ActiveX client types. -->
+  <Import Project="..\..\..\src\30-Connections\MstscInterop.targets" />
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\src\00-Core\Wsm.Domain\Wsm.Domain.csproj" />
@@ -28,6 +35,7 @@
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Recipe.Serialization\Wsm.Recipe.Serialization.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.RdpBase\Wsm.Connection.RdpBase.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.RdpHost\Wsm.Connection.RdpHost.csproj" />
+    <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.RdpHost.Ax\Wsm.Connection.RdpHost.Ax.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.RailClient\Wsm.Connection.RailClient.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.RemoteApp\Wsm.Connection.RemoteApp.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.Legacy\Wsm.Connection.Legacy.csproj" />
@@ -36,6 +44,7 @@
     <ProjectReference Include="..\..\..\src\50-App\Wsm.Cli\Wsm.Cli.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.SandboxServer.Client\Wsm.SandboxServer.Client.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Service.Client\Wsm.Service.Client.csproj" />
+    <ProjectReference Include="..\..\..\src\40-Host\Wsm.Service.Host\Wsm.Service.Host.csproj" />
     <ProjectReference Include="..\..\..\src\40-Host\Wsm.Host.Policy\Wsm.Host.Policy.csproj" />
     <ProjectReference Include="..\..\..\src\40-Host\Wsm.Host.Elevation\Wsm.Host.Elevation.csproj" />
     <ProjectReference Include="..\..\..\src\40-Host\Wsm.Host.Environment\Wsm.Host.Environment.csproj" />

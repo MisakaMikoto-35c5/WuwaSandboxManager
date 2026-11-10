@@ -168,8 +168,8 @@ remoteapptool's server-side setup.
   其遥测名（`RdpSessionRemoteProgramDisplayed`、`RdpSessionRemoteWindowDisplayed`、
   `RdpSessionInternalDialogDisplayed/Dismissed`）说明：**连接期显示内部状态对话框，应用窗口显示后收起**。
 - **本仓库实现**：`Wsm.Connection.RailClient`（`IRailClientSessionHost`）在**独立客户端进程**的 STA 线程上，
-  经 `RDPBASE`（或 TCP）承载 `mstscax`，启用 `RemoteProgram3.RemoteProgramMode`，登录完成后显式
-  `ServerStartProgram`；**远程应用窗口由控件创建为顶层自由窗口**（可拖动、层叠、最小化，不受宿主窗口约束），
+  经 `RDPBASE`（或 TCP）承载 `mstscax`，启用 `RemoteProgram3.RemoteProgramMode`，预连接请求
+  `RemoteApplicationProgram` 与会话壳 `rdpinit.exe`（固定契约，不受环境变量影响）；**远程应用窗口由控件创建为顶层自由窗口**（可拖动、层叠、最小化，不受宿主窗口约束），
   宿主仅是一个"启动中"状态框，应用首窗显示（或会话开始后探测到新顶层窗口）即以 **空窗口区域**
   （`SetWindowRgn`，与官方客户端同手法）隐藏；断开时恢复可见并显示 `GetErrorDescription` 的官方原因；
   事件与状态写入 `rdp-events.log`；客户端绑定 kill-on-close 作业对象（结束 `wsm connect` 子进程即终止客户端）。

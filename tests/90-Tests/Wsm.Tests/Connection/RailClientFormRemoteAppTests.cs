@@ -111,7 +111,8 @@ public sealed class RailClientFormRemoteAppTests
     {
         WithHostedClient(client =>
         {
-            RailClientForm.ApplyCredentialPolicy(client);
+            var parentHandle = client.TopLevelControl!.Handle;
+            RailClientForm.ApplyCredentialPolicy(client, parentHandle);
 
             var settings = (IMsRdpClientNonScriptable7)client.GetOcx()!;
             Assert.False(settings.AllowCredentialSaving);
@@ -120,6 +121,7 @@ public sealed class RailClientFormRemoteAppTests
             Assert.False(settings.PromptForCredsOnClient);
             Assert.False(settings.WarnAboutSendingCredentials);
             Assert.True(settings.MarkRdpSettingsSecure);
+            Assert.NotEqual(IntPtr.Zero, settings.get_UIParentWindowHandle());
         });
     }
 

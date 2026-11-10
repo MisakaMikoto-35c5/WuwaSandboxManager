@@ -61,6 +61,7 @@ public sealed class RdpClientControlRemoteAppTests
             Assert.False(settings.PromptForCredsOnClient);
             Assert.False(settings.WarnAboutSendingCredentials);
             Assert.True(settings.MarkRdpSettingsSecure);
+            Assert.NotEqual(IntPtr.Zero, settings.get_UIParentWindowHandle());
         });
     }
 

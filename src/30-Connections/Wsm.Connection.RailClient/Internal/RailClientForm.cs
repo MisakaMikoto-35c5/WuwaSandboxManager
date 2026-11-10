@@ -221,7 +221,7 @@ internal sealed class RailClientForm : Form
             // rdpinit shell the guest runs a normal desktop session and the RAIL
             // exec order has no server-side listener.
             ApplyRemoteAppSettings(client, _request, _logger);
-            ApplyCredentialPolicy(client);
+            ApplyCredentialPolicy(client, Handle);
 
             client.OnLoginComplete += (_, _) =>
             {
@@ -355,9 +355,13 @@ internal sealed class RailClientForm : Form
         }
     }
 
-    internal static void ApplyCredentialPolicy(AxMsRdpClient10NotSafeForScripting client)
+    internal static void ApplyCredentialPolicy(
+        AxMsRdpClient10NotSafeForScripting client,
+        IntPtr uiParentWindowHandle)
     {
         var settings = (IMsRdpClientNonScriptable7)client.GetOcx()!;
+        var uiParent = new _RemotableHandle { fContext = uiParentWindowHandle.ToInt32() };
+        settings.set_UIParentWindowHandle(ref uiParent);
         settings.AllowCredentialSaving = false;
         settings.AllowPromptingForCredentials = false;
         settings.PromptForCredentials = false;

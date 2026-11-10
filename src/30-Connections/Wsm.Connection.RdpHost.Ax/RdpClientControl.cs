@@ -331,6 +331,8 @@ public sealed class RdpClientControl : UserControl
         }
 
         var nonScriptable = (IMsRdpClientNonScriptable7)_client.GetOcx()!;
+        var uiParent = new _RemotableHandle { fContext = Handle.ToInt32() };
+        nonScriptable.set_UIParentWindowHandle(ref uiParent);
         nonScriptable.AllowCredentialSaving = false;
         nonScriptable.AllowPromptingForCredentials = false;
         nonScriptable.PromptForCredentials = false;

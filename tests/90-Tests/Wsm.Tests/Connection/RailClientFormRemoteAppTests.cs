@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -122,6 +123,27 @@ public sealed class RailClientFormRemoteAppTests
             Assert.False(settings.WarnAboutSendingCredentials);
             Assert.True(settings.MarkRdpSettingsSecure);
             Assert.NotEqual(IntPtr.Zero, settings.get_UIParentWindowHandle());
+        });
+    }
+
+    [Fact]
+    public void A_remote_top_level_window_dismisses_the_status_dialog_without_closing_the_window()
+    {
+        RunSta(() =>
+        {
+            using var client = new RailClientForm(Request(), null!, NullLogger.Instance);
+            using var remoteWindow = new Form { Text = "Notepad", ShowInTaskbar = true };
+            remoteWindow.Show();
+
+            typeof(RailClientForm).GetField("_sessionConnected", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(client, true);
+            typeof(RailClientForm).GetMethod("WatchForRemoteWindows", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(client, null);
+
+            Assert.True((bool)typeof(RailClientForm)
+                .GetField("_dialogDismissed", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .GetValue(client)!);
+            Assert.True(remoteWindow.Visible);
         });
     }
 

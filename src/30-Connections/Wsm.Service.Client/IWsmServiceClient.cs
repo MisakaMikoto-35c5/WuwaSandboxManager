@@ -35,7 +35,14 @@ public interface IWsmServiceClient
     /// missing instance surfaces as
     /// <see cref="Wsm.Domain.Exceptions.SandboxNotFoundException"/>.
     /// </summary>
-    Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken ct = default);
+    /// <param name="mode">
+    /// The connection mode the caller is about to establish. The service needs it
+    /// because it owns the guest: a RemoteApp prepare replaces the guest's
+    /// still-connected session (the single-session guest refuses a RAIL logon
+    /// while another session exists) and opens the guest's RemoteApp surface,
+    /// while a full-desktop prepare leaves both alone.
+    /// </param>
+    Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, SandboxConnectionMode mode, CancellationToken ct = default);
 
     /// <summary>Runs <paramref name="commandLine"/> in the guest and returns its result.</summary>
     Task<GuestCommandResult> ExecuteAsync(Guid id, string commandLine, CancellationToken ct = default);
@@ -45,6 +52,27 @@ public interface IWsmServiceClient
 
     /// <summary>Returns the guest IP addresses for <paramref name="id"/>.</summary>
     Task<IReadOnlyList<string>> GetIpAddressesAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>
+    /// Starts the container desktop channel for a process-isolated container (or
+    /// adopts the live one) and reports its status. The channel runs in the agent
+    /// process, which owns the container; the caller presents the desktop itself
+    /// by launching a viewer on <see cref="Wsm.Service.Contracts.ContainerDesktopStatus.FramePath"/>
+    /// unless <paramref name="present"/> asks the agent to present it into the
+    /// interactive session.
+    /// </summary>
+    /// <param name="id">The sandbox whose desktop to start.</param>
+    /// <param name="provider">Optional explicit provider id override (e.g. <c>window-mirror</c>).</param>
+    /// <param name="kind">Optional kind override; <c>null</c> = the recipe decides.</param>
+    /// <param name="present">Present the desktop into the interactive session immediately.</param>
+    Task<Wsm.Service.Contracts.ContainerDesktopStatus> StartDesktopAsync(
+        Guid id, string? provider = null, ContainerDesktopKind? kind = null, bool present = false, CancellationToken ct = default);
+
+    /// <summary>Stops the container desktop channel for <paramref name="id"/>; no live channel is a no-op.</summary>
+    Task StopDesktopAsync(Guid id, CancellationToken ct = default);
+
+    /// <summary>Reports the container desktop channel's status without changing it.</summary>
+    Task<Wsm.Service.Contracts.ContainerDesktopStatus> GetDesktopStatusAsync(Guid id, CancellationToken ct = default);
 
     /// <summary>
     /// Cheap availability probe: attempts a trivial RPC with a short timeout.

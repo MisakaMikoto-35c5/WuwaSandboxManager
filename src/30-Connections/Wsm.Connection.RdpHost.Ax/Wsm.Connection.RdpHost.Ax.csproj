@@ -74,6 +74,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Wsm.Connection.RdpBase\Wsm.Connection.RdpBase.csproj" />
     <ProjectReference Include="..\Wsm.Connection.RdpHost\Wsm.Connection.RdpHost.csproj" />
   </ItemGroup>
 

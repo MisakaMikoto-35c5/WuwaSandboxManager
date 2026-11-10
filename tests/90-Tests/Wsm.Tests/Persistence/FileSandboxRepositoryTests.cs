@@ -154,6 +154,31 @@ public sealed class FileSandboxRepositoryTests : IDisposable
     }
 
     [Fact]
+    public async Task Resolving_by_id_ignores_an_invalid_unrelated_manifest()
+    {
+        var id = SandboxInstanceId.New();
+        await _repository.SaveAsync(SandboxInstance.Create(new SandboxName("Fresh"), id: id));
+
+        var legacyFolder = SandboxFolder("A Legacy");
+        Directory.CreateDirectory(legacyFolder);
+        await File.WriteAllTextAsync(
+            Path.Combine(legacyFolder, "A Legacy.wsm"),
+            $$"""
+            {
+              "Schema": "wsm.sandbox/2",
+              "Id": "{{Guid.NewGuid()}}",
+              "Name": "A Legacy",
+              "Recipe": { "Memory": { "MemoryMb": 1024 } }
+            }
+            """);
+
+        var loaded = await NewRepository().GetAsync(id);
+
+        Assert.NotNull(loaded);
+        Assert.Equal(id, loaded.Id);
+    }
+
+    [Fact]
     public async Task Rename_moves_the_folder_and_manifest()
     {
         var id = SandboxInstanceId.New();

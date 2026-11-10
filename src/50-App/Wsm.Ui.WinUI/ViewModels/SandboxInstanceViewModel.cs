@@ -6,6 +6,7 @@ using Windows.UI;
 using Wsm.Domain;
 using Wsm.Domain.ValueObjects;
 using Wsm.Application;
+using Wsm.Connection.ContainerDesktop;
 using Wsm.Ui.WinUI.Localization;
 
 namespace Wsm.Ui.WinUI.ViewModels;
@@ -27,6 +28,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
     private readonly ISandboxManager _manager;
     private readonly MainViewModel _owner;
     private readonly IAppLocalizer _l;
+    private SandboxRecipe _recipe = SandboxRecipe.Default;
 
     /// <summary>
     /// Set when the user explicitly disconnects: suppresses auto-connect and keeps
@@ -163,6 +165,15 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
     /// <summary>Primary action is Start when idle, Connect when running.</summary>
     public bool IsPrimaryEnabled => State is not (SandboxState.Starting or SandboxState.Rebooting);
 
+    /// <summary>True when this instance runs on the process-isolation (container) engine.</summary>
+    public bool IsContainerEngine => Engine == SandboxEngineKind.WindowsContainer;
+
+    /// <summary>
+    /// Container desktop actions are offered for a running container: a container
+    /// has no RDP listener, so its desktop only exists once the channel is started.
+    /// </summary>
+    public bool ShowContainerDesktop => IsContainerEngine && IsRunning;
+
     public string PrimaryActionLabel => IsRunning
         ? _l["PrimaryConnectButton.Content"]
         : _l["PrimaryStartButton.Content"];
@@ -198,6 +209,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
 
     public void Apply(SandboxInstanceDto dto)
     {
+        _recipe = dto.Recipe;
         Id = dto.Id;
         Name = dto.Name;
         MemoryMb = dto.Recipe.Memory.MemoryMb;
@@ -253,6 +265,8 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         OnPropertyChanged(nameof(PrimaryActionLabel));
         OnPropertyChanged(nameof(StateBrush));
         OnPropertyChanged(nameof(CanMapAtRuntime));
+        OnPropertyChanged(nameof(IsContainerEngine));
+        OnPropertyChanged(nameof(ShowContainerDesktop));
     }
 
     partial void OnStateChanged(SandboxState value)
@@ -264,6 +278,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         OnPropertyChanged(nameof(IsPrimaryEnabled));
         OnPropertyChanged(nameof(PrimaryActionLabel));
         OnPropertyChanged(nameof(StateBrush));
+        OnPropertyChanged(nameof(ShowContainerDesktop));
     }
 
     partial void OnRailModeChanged(bool value)
@@ -279,7 +294,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         OnPropertyChanged(nameof(SandboxFolder));
     }
 
-    public SandboxRecipe BuildRecipe() => new()
+    public SandboxRecipe BuildRecipe() => _recipe with
     {
         Name = new SandboxName(string.IsNullOrWhiteSpace(Name) ? SandboxName.DefaultValue : Name),
         Memory = new SandboxMemoryConfiguration((int)MemoryMb),
@@ -476,6 +491,48 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         });
     }
 
+    // --------------------- Container desktop ---------------------
+
+    /// <summary>Opens the container's whole desktop in a single viewer window (frame buffer).</summary>
+    [RelayCommand]
+    private async Task OpenContainerDesktopAsync()
+        => await OpenContainerDesktopCoreAsync(ContainerDesktopProviderIds.FrameBuffer);
+
+    /// <summary>Mirrors every container window as a real host window (RAIL-like).</summary>
+    [RelayCommand]
+    private async Task OpenContainerWindowsAsync()
+        => await OpenContainerDesktopCoreAsync(ContainerDesktopProviderIds.WindowMirror);
+
+    /// <summary>
+    /// Starts (or adopts) the container desktop channel, then presents it with a
+    /// <c>wsm desktop-view</c> child process. The channel runs wherever the
+    /// container does — the agent when one answered, this process otherwise (see
+    /// <see cref="ContainerDesktopConnector"/>); only the viewer is launched here.
+    /// </summary>
+    private async Task OpenContainerDesktopCoreAsync(string providerId)
+    {
+        await GuardAsync(async () =>
+        {
+            Status = _l["Status.DesktopStarting.Text"];
+            _owner.Status = Status;
+
+            var status = await _owner.ContainerDesktop.StartDesktopAsync(Id, BuildRecipe(), providerId);
+
+            var exe = WsmCliLocator.Find();
+            if (exe is null)
+            {
+                Status = _l["Status.CliMissing.Text"];
+                return;
+            }
+
+            // The live channel's provider decides the viewer mode: an adopted
+            // channel may run the other provider than the button asked for.
+            var mode = status.ProviderId == ContainerDesktopProviderIds.WindowMirror ? "windows" : "frame";
+            DesktopViewerLauncher.Launch(exe, status.FramePath, mode);
+            Status = _l["Status.DesktopLaunched.Text"];
+        });
+    }
+
     internal void RefreshQuickLaunchPrograms()
     {
         QuickLaunchPrograms = BuildQuickLaunchPrograms();
@@ -502,7 +559,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
             .Select(p => (p.Path.ToLowerInvariant(), p.Arguments ?? string.Empty))
             .ToHashSet();
 
-        foreach (var app in _owner.GlobalRailApps.Concat(RailApps))
+        foreach (var app in (_owner?.GlobalRailApps ?? []).Concat(RailApps))
         {
             if (!seen.Add((app.Program.ToLowerInvariant(), app.Arguments ?? string.Empty)))
             {

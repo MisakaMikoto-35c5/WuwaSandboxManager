@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Wsm.Domain;
+using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 
 namespace Wsm.Persistence;
@@ -79,7 +80,7 @@ public sealed record SandboxManifest
         {
             return JsonSerializer.Deserialize<SandboxManifest>(json, Options);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or SandboxValidationException)
         {
             return null;
         }

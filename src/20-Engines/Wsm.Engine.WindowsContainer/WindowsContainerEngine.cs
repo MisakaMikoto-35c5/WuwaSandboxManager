@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -46,8 +47,8 @@ namespace Wsm.Engine.WindowsContainer;
 /// Like the HCS engine it requires an elevated process (<c>0x8037011B</c>
 /// otherwise).
 /// </summary>
-[ExposeServices(typeof(ISandboxEngine))]
-internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDependency
+[ExposeServices(typeof(ISandboxEngine), typeof(IContainerFileSystemAccess))]
+internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSystemAccess, ISingletonDependency
 {
     private const string ElevationMessage =
         "The Windows container engine drives the Host Compute Service (HCS) and requires an " +
@@ -169,7 +170,7 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
 
         EnsureHostServices();
 
-        var baseLayers = ResolveBaseLayers();
+        var baseLayers = ResolveBaseLayers(recipe.ContainerImagePath);
 
         // 1. Networking: create the namespace + endpoint and attach the endpoint
         // to the namespace so the container's NIC is present from the start.
@@ -188,13 +189,28 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
             ? recipe.Storage.StoragePath!
             : _layout.GetStorageDirectory(key);
         var scratchPath = Path.Combine(storageDirectory, "scratch");
-        Directory.CreateDirectory(scratchPath);
 
+        // A previous run of this container may have left its scratch layer mounted: a process
+        // killed instead of stopped never runs the release path below, and the layer then belongs
+        // to a compute system that no longer exists. Releasing it first turns the ordinary
+        // restart case into a clean provision; when even that is refused (an orphaned layer),
+        // ProvisionScratchLayer steps to a fresh path (see its remarks for the measurement).
+        await ReleaseScratchAsync(scratchPath, baseLayers);
+
+        string mountPath;
         try
         {
-            _layers.CreateScratchLayer(scratchPath, baseLayers);
-            _layers.Activate(scratchPath);
-            _layers.Prepare(scratchPath, baseLayers);
+            var provisioned = ScratchLayerProvisioner.Provision(_layers, scratchPath, baseLayers, out var attempts);
+            scratchPath = provisioned.Path;
+            mountPath = provisioned.MountPath;
+            if (attempts.Count > 1)
+            {
+                _logger.LogWarning(
+                    "The scratch layer for {SandboxId} moved to '{Scratch}' after: {Reasons}",
+                    id,
+                    scratchPath,
+                    string.Join("; ", attempts.Take(attempts.Count - 1).Select(a => $"{a.Path}: {a.Reason}")));
+            }
         }
         catch (Exception ex)
         {
@@ -202,14 +218,6 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
             await CleanupNetworkingQuietlyAsync(namespaceId, endpointId);
             throw new SandboxBackendException(
                 $"Failed to provision the container scratch layer for {id}: {ex.Message}", 0, ex);
-        }
-
-        var mountPath = _layers.GetMountPath(scratchPath);
-        if (string.IsNullOrWhiteSpace(mountPath))
-        {
-            await CleanupNetworkingQuietlyAsync(namespaceId, endpointId);
-            throw new SandboxBackendException(
-                $"The container scratch layer for {id} was prepared but has no mount path.", 0);
         }
 
         if (!mountPath.EndsWith('\\'))
@@ -242,7 +250,7 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
             "memory={MemoryMb}MB, cpus={CpuCount}, namespace={Namespace})",
             id, baseLayers[0], scratchPath, definition.MemoryMb, definition.CpuCount, namespaceId);
 
-        IDisposable system;
+        IDisposable? system = null;
         try
         {
             system = _hcs.Create(key, json);
@@ -250,6 +258,18 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
         }
         catch (Exception ex)
         {
+            if (system is not null)
+            {
+                try
+                {
+                    system.Dispose();
+                }
+                catch (Exception disposeError)
+                {
+                    _logger.LogDebug(disposeError, "Disposing the failed initial handle for {SandboxId} failed.", key);
+                }
+            }
+
             await TeardownOnFailedStartAsync(key, scratchPath, namespaceId, endpointId, ex);
             throw;
         }
@@ -267,13 +287,140 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
             Redirections = recipe.Redirections,
         };
 
-        RememberContainer(key, system, runtime, scratchPath, baseLayers, namespaceId, endpointId, adopted: false);
+        RememberContainer(key, system!, runtime, scratchPath, baseLayers, namespaceId, endpointId, adopted: false);
 
         // The image is stripped down; bring up the configured services. Best
         // effort: a service that cannot start is logged, not fatal.
         await EnsureContainerServicesAsync(id, _options.Value.RequiredServices, cancellationToken);
 
+        var configureInteractiveSession = _options.Value.Desktop.ShouldConfigureFor(recipe.Desktop);
+        if (configureInteractiveSession)
+        {
+            var marker = Path.Combine(mountPath, "wsm", ".desktop-password-armed");
+            IDisposable? pendingSecondBoot = null;
+            try
+            {
+                await ConfigureDesktopAsync(
+                    id,
+                    _options.Value.Desktop,
+                    baseLayers[0],
+                    configureInteractiveSession,
+                    cancellationToken);
+
+                // The first boot of a scratch cannot complete auto-logon: winlogon makes
+                // its attempt seconds after smss starts, long before HCS exec can set the
+                // SAM password, fails once and flips AutoAdminLogon to 0 (measured). The
+                // password and every winlogon value live in the scratch layer, so a single
+                // extra boot over the same scratch logs on by itself. The marker keeps the
+                // restart to exactly one per scratch.
+                if (!File.Exists(marker))
+                {
+                    _logger.LogInformation(
+                        "Restarting container {SandboxId} once: the console session's auto-logon " +
+                        "needs the account password persisted in the scratch layer before winlogon " +
+                        "makes its attempt.",
+                        id);
+
+                    _containers.TryRemove(key, out var firstBoot);
+                    try
+                    {
+                        _logger.LogDebug("Requesting termination of the first boot for {SandboxId}.", id);
+                        _hcs.Terminate(key);
+                        _logger.LogDebug("Termination returned for {SandboxId}; closing its primary handle.", id);
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            firstBoot?.Handle.Dispose();
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogDebug(ex, "Disposing the first-boot handle for container {SandboxId} failed.", key);
+                        }
+                    }
+
+                    await WaitForComputeSystemGoneAsync(id, key, cancellationToken);
+
+                    _logger.LogDebug("Creating the second boot for {SandboxId}.", id);
+                    pendingSecondBoot = _hcs.Create(key, json);
+                    _logger.LogDebug("Second-boot compute system created for {SandboxId}; starting it.", id);
+                    _hcs.Start(key);
+                    _logger.LogDebug("Second boot started for {SandboxId}.", id);
+                    RememberContainer(
+                        key, pendingSecondBoot, runtime, scratchPath, baseLayers, namespaceId, endpointId, adopted: false);
+                    pendingSecondBoot = null;
+                    await EnsureContainerServicesAsync(id, _options.Value.RequiredServices, cancellationToken);
+                    await File.WriteAllTextAsync(
+                        marker, DateTimeOffset.UtcNow.ToString("O"), cancellationToken);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (pendingSecondBoot is not null)
+                {
+                    try
+                    {
+                        pendingSecondBoot.Dispose();
+                    }
+                    catch (Exception disposeError)
+                    {
+                        _logger.LogDebug(disposeError, "Disposing the second-boot handle for {SandboxId} failed.", key);
+                    }
+                }
+
+                if (_containers.TryRemove(key, out var failed))
+                {
+                    try
+                    {
+                        failed.Handle.Dispose();
+                    }
+                    catch (Exception disposeError)
+                    {
+                        _logger.LogDebug(disposeError, "Disposing the failed container handle for {SandboxId} failed.", key);
+                    }
+                }
+
+                try
+                {
+                    File.Delete(marker);
+                }
+                catch (Exception markerError)
+                {
+                    _logger.LogWarning(markerError, "Failed to clear the desktop restart marker for {SandboxId}.", key);
+                }
+
+                await TeardownOnFailedStartAsync(key, scratchPath, namespaceId, endpointId, ex);
+                throw;
+            }
+        }
+
         return runtime;
+    }
+
+    /// <summary>
+    /// Polls HCS until the terminated compute system releases its id. A bounded
+    /// wait prevents a stopped registration from silently becoming a restart failure.
+    /// </summary>
+    private async Task WaitForComputeSystemGoneAsync(
+        SandboxInstanceId id, string key, CancellationToken cancellationToken)
+    {
+        const int maxAttempts = 60; // 60 x 500ms = 30s
+        for (var attempt = 1; ; attempt++)
+        {
+            if (_hcs.List().All(system => !string.Equals(system.Id, key, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            if (attempt >= maxAttempts)
+            {
+                throw new SandboxBackendException(
+                    $"Container {id} did not release its compute-system id within 30 seconds.", 0);
+            }
+
+            await Task.Delay(500, cancellationToken);
+        }
     }
 
     public async Task StopAsync(SandboxInstanceId id, CancellationToken cancellationToken = default)
@@ -401,32 +548,54 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
     }
 
     /// <summary>
-    /// The read-only image layers the container is built from, base first. Uses
-    /// <see cref="WindowsContainerEngineOptions.BaseImageLayerPath"/> when
-    /// configured, otherwise the newest registered Windows Sandbox image layer.
+    /// The read-only image layers the container is built from, base first. A recipe's
+    /// explicit image wins, then the environment override, then the configured option.
+    /// Otherwise the isolation policy selects a compatible imported or Sandbox layer.
     /// </summary>
-    private IReadOnlyList<string> ResolveBaseLayers()
+    private IReadOnlyList<string> ResolveBaseLayers(string? requestedImagePath = null)
     {
-        // Prefer the configured option, then the environment override (the CLI
-        // does not always load a config file, so the env var is the reliable
-        // way to point the engine at an imported Windows Server image).
-        var configured = _options.Value.BaseImageLayerPath;
+        var configured = requestedImagePath;
         if (string.IsNullOrWhiteSpace(configured))
         {
             configured = Environment.GetEnvironmentVariable("WSM_CONTAINER_BASE_IMAGE");
         }
 
+        if (string.IsNullOrWhiteSpace(configured))
+        {
+            configured = _options.Value.BaseImageLayerPath;
+        }
+
         if (!string.IsNullOrWhiteSpace(configured))
         {
             var root = Path.GetFullPath(configured);
-            if (!Directory.Exists(Path.Combine(root, "Files")))
+            if (!ContainerImagePaths.IsPreparedLayer(root))
             {
                 throw new SandboxNotSupportedException(
-                    $"The configured container base image layer '{root}' does not look like a WCOW layer " +
-                    "(it has no 'Files' folder). Import a Windows Server 2022/2025 image first.");
+                    $"The configured container base image layer '{root}' is not a prepared WCOW layer " +
+                    "with 'Files\\Windows', 'Hives' and valid image metadata. Import a Windows Server 2022/2025 image first.");
+            }
+
+            var supportForConfigured = _isolation.Evaluate(root);
+            if (!supportForConfigured.IsSupported)
+            {
+                throw new SandboxNotSupportedException(
+                    $"The container image '{root}' is not compatible with this host ({supportForConfigured.ReasonKey}).");
             }
 
             return [root];
+        }
+
+        // The isolation policy also knows the images the user imported by hand
+        // (default root or the legacy import folder); a supported pick wins over
+        // the Windows Sandbox client layer below.
+        var support = _isolation.Evaluate();
+        if (support.IsSupported && !string.IsNullOrWhiteSpace(support.ImagePath))
+        {
+            var imported = Path.GetFullPath(support.ImagePath);
+            if (ContainerImagePaths.IsPreparedLayer(imported))
+            {
+                return [imported];
+            }
         }
 
         var layer = _layout.ResolveBaseImageLayer();
@@ -438,7 +607,7 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
             layerPath = files is null ? null : Path.GetDirectoryName(files.TrimEnd('\\', '/'));
         }
 
-        if (string.IsNullOrWhiteSpace(layerPath))
+        if (string.IsNullOrWhiteSpace(layerPath) || !ContainerImagePaths.IsPreparedLayer(layerPath))
         {
             throw new SandboxNotSupportedException(
                 "No usable base OS image layer was found. Set WindowsContainerEngineOptions.BaseImageLayerPath " +
@@ -625,6 +794,259 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, ISingletonDepende
                 _logger.LogWarning(
                     ex, "Failed to start service '{Service}' in container {SandboxId} (continuing).", service, id);
             }
+        }
+    }
+
+    /// <inheritdoc />
+    public string? GetContainerRoot(SandboxInstanceId id)
+    {
+        // The container's C:\ is its activated scratch layer, mounted as a host
+        // volume; the host can therefore read and write files inside a running
+        // container directly (no guest agent needed to get a file in).
+        if (!_containers.TryGetValue(id.ToString(), out var live))
+        {
+            return null;
+        }
+
+        try
+        {
+            return _layers.GetMountPath(live.ScratchPath);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Resolving the mount path of container {SandboxId} failed.", id);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Configures the shell and auto-logon. Their registry and account writes are required;
+    /// only the experimental RDP attempt is allowed to fail without failing the start.
+    /// </summary>
+    private async Task ConfigureDesktopAsync(
+        SandboxInstanceId id,
+        ContainerDesktopOptions desktop,
+        string baseLayerPath,
+        bool configureInteractiveSession,
+        CancellationToken cancellationToken)
+    {
+        const string winlogon = @"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon";
+
+        var password = desktop.Password;
+        if (string.IsNullOrEmpty(password) && configureInteractiveSession)
+        {
+            password = ContainerDesktopSessionDefaults.GetPassword(baseLayerPath);
+        }
+
+        _logger.LogInformation(
+            "Configuring a desktop session in container {SandboxId} (shell={Shell}, autoLogon={AutoLogon}).",
+            id, desktop.Shell, !string.IsNullOrEmpty(password));
+
+        // The container images ship no explorer.exe, so winlogon's default shell
+        // cannot start; point it at something that is actually in the image.
+        await RunRequiredInContainerAsync(
+            id, RegAdd(winlogon, "Shell", desktop.Shell), cancellationToken);
+
+        if (!string.IsNullOrEmpty(password))
+        {
+            // The image may carry a DefaultPassword from 'wsm image session'; the account's
+            // runtime password must equal it or the auto-logon fails (the password baked into
+            // the image cannot log on an account that does not have it). Set it first, then
+            // the winlogon values. /ACTIVE:YES is belt and braces: the image's Administrator
+            // can ship disabled.
+            await RunRequiredInContainerAsync(
+                id, $"net.exe user \"{desktop.UserName}\" \"{password}\"", cancellationToken);
+            await RunRequiredInContainerAsync(
+                id, $"net.exe user \"{desktop.UserName}\" /ACTIVE:YES", cancellationToken);
+
+            await RunRequiredInContainerAsync(id, RegAdd(winlogon, "AutoAdminLogon", "1"), cancellationToken);
+            await RunRequiredInContainerAsync(
+                id, RegAdd(winlogon, "DefaultUserName", desktop.UserName), cancellationToken);
+            await RunRequiredInContainerAsync(
+                id, RegAdd(winlogon, "DefaultPassword", password), cancellationToken);
+            // Without ForceAutoLogon winlogon can stay at LogonUI after the first attempt,
+            // and in a container there is nobody to type credentials.
+            await RunRequiredInContainerAsync(id, RegAdd(winlogon, "ForceAutoLogon", "1"), cancellationToken);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Container {SandboxId} has no desktop password configured, so no auto-logon was written: the " +
+                "console session stays on the logon screen (LogonUI). That is still a desktop, just not a " +
+                "logged-in one.",
+                id);
+        }
+
+        if (desktop.ShouldAttemptTcpRdp)
+        {
+            try
+            {
+                await AttemptTcpRdpAsync(id, cancellationToken);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Experimental RDP setup for container {SandboxId} failed (continuing).", id);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The experimental RDP attempt, kept because this branch records every knob
+    /// that was tried. It writes the settings the Windows Sandbox guest uses (a
+    /// <i>client VM</i>, where <c>termsrv</c> never takes its container path) and
+    /// then reports the outcome honestly by probing 3389 from the host.
+    /// <para>
+    /// Expected result: no listener. Inside a container <c>termsrv</c> refuses to
+    /// create the RDP listener (<c>WTSIsServerContainer</c> → "TS in container and
+    /// so Remote Connection is not allow"); see
+    /// <c>docs/investigation/13-container-desktop-and-rdp.md</c>.
+    /// </para>
+    /// </summary>
+    private async Task AttemptTcpRdpAsync(SandboxInstanceId id, CancellationToken cancellationToken)
+    {
+        const string terminalServer = @"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server";
+        const string rdpTcp = @"HKLM\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp";
+
+        _logger.LogWarning(
+            "Attempting to enable the RDP listener in container {SandboxId}. This is known not to work: termsrv " +
+            "refuses to create an RDP listener when it detects a container. The attempt is recorded here so the " +
+            "settings that were ruled out stay visible (docs/investigation/13-container-desktop-and-rdp.md).",
+            id);
+
+        foreach (var command in new[]
+                 {
+                     RegAdd(terminalServer, "ContainerMode", "0"),
+                     RegAdd(terminalServer, "fDenyTSConnections", "0"),
+                     RegAdd(terminalServer, "AllowListenersInsideArgonContainer", "1"),
+                     RegAdd(rdpTcp, "AllowListenersInsideArgonContainer", "1"),
+                     RegAdd(rdpTcp, "SecurityLayer", "0"),
+                     RegAdd(rdpTcp, "UserAuthentication", "0"),
+                     RegAdd(rdpTcp, "fEnableWinStation", "1"),
+                 })
+        {
+            await RunInContainerAsync(id, command, cancellationToken);
+        }
+
+        await RunInContainerAsync(id, "sc.exe config TermService start= auto", cancellationToken);
+        await RunInContainerAsync(id, "sc.exe start TermService", cancellationToken);
+
+        // A container's own netstat cannot see its listeners (verified), so the
+        // only trustworthy check is a TCP connect from the host.
+        var ip = (await GetIpAddressesAsync(id, cancellationToken)).FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(ip))
+        {
+            _logger.LogWarning(
+                "Container {SandboxId} has no reachable IP address, so the RDP listener could not be probed.", id);
+            return;
+        }
+
+        if (await IsTcpPortOpenAsync(ip, ContainerDesktopOptions.RdpPort, cancellationToken))
+        {
+            _logger.LogInformation(
+                "Unexpected: the RDP listener in container {SandboxId} came up on {Ip}:{Port}. RDP into a " +
+                "process-isolated container may have become possible on this build; please re-check the " +
+                "investigation document.",
+                id, ip, ContainerDesktopOptions.RdpPort);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "As expected, the RDP listener in container {SandboxId} did not come up ({Ip}:{Port} refused); " +
+                "termsrv refuses remote connections in a container. Use the console session plus an in-session " +
+                "viewer, or a Hyper-V-isolated container.",
+                id, ip, ContainerDesktopOptions.RdpPort);
+        }
+    }
+
+    /// <summary>Builds a <c>reg.exe add … /f</c> command line (values are quoted for the CRT).</summary>
+    internal static string RegAdd(string key, string name, string value)
+        => $"reg.exe add \"{key}\" /v {name} /t REG_SZ /d \"{value}\" /f";
+
+    /// <summary>Removes password arguments from commands that are included in diagnostic logs.</summary>
+    internal static string RedactCommandForLog(string command)
+    {
+        if (command.StartsWith("net.exe user ", StringComparison.OrdinalIgnoreCase))
+        {
+            var fields = command.Split('"');
+            return fields.Length >= 4
+                ? $"{fields[0]}\"{fields[1]}\"{fields[2]}\"<redacted>\""
+                : command;
+        }
+
+        if (command.Contains("/v DefaultPassword ", StringComparison.OrdinalIgnoreCase))
+        {
+            var fields = command.Split('"');
+            return fields.Length >= 4
+                ? $"{fields[0]}\"{fields[1]}\"{fields[2]}\"<redacted>\""
+                : "reg.exe add <DefaultPassword redacted>";
+        }
+
+        return command;
+    }
+
+    /// <summary>Runs a desktop command whose failure must abort the container start.</summary>
+    private async Task RunRequiredInContainerAsync(
+        SandboxInstanceId id, string command, CancellationToken cancellationToken)
+    {
+        var logCommand = RedactCommandForLog(command);
+        int exitCode;
+        try
+        {
+            exitCode = await _process.ExecuteAsync(id.ToString(), command, ct: cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            throw new SandboxBackendException(
+                $"Required desktop command '{logCommand}' could not be run in container {id}.", 0, ex);
+        }
+
+        _logger.LogDebug(
+            "Container {SandboxId}: '{Command}' exited with {ExitCode}.", id, logCommand, exitCode);
+        if (exitCode != 0)
+        {
+            throw new SandboxBackendException(
+                $"Required desktop command '{logCommand}' exited with code {exitCode} in container {id}.", 0);
+        }
+    }
+
+    /// <summary>Runs a best-effort command and returns its exit code (-1 when it could not run).</summary>
+    private async Task<int> RunInContainerAsync(
+        SandboxInstanceId id, string command, CancellationToken cancellationToken)
+    {
+        var logCommand = RedactCommandForLog(command);
+        try
+        {
+            var exitCode = await _process.ExecuteAsync(id.ToString(), command, ct: cancellationToken);
+            _logger.LogDebug(
+                "Container {SandboxId}: '{Command}' exited with {ExitCode}.", id, logCommand, exitCode);
+            return exitCode;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex, "Container {SandboxId}: '{Command}' could not be run (continuing).", id, logCommand);
+            return -1;
+        }
+    }
+
+    /// <summary>
+    /// Opens a TCP connection to <paramref name="host"/>:<paramref name="port"/>
+    /// with a short timeout — the only reliable "is anything listening in the
+    /// container" check (a container's netstat cannot see its own listeners).
+    /// </summary>
+    private static async Task<bool> IsTcpPortOpenAsync(string host, int port, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var client = new TcpClient();
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(TimeSpan.FromSeconds(3));
+            await client.ConnectAsync(host, port, timeout.Token);
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
         }
     }
 

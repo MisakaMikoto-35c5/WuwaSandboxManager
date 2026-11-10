@@ -25,13 +25,48 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
     private const string DefaultReference = "mcr.microsoft.com/windows/servercore:ltsc2022";
 
     /// <summary>
-    /// The Windows Server images offered for process isolation. Both are exempt
-    /// from HCS's host/image build-match rule on a Windows 11 host.
+    /// The Windows Server images offered for process isolation. All are exempt
+    /// from HCS's host/image build-match rule on a Windows 11 host. Sizes are
+    /// informational only. Note: the importer downloads the base OS layer only
+    /// (see the class comment); that shortcut is proven for the Server Core
+    /// images, while the full <c>windows/server</c> images share the same
+    /// manifest shape and are expected to behave the same, but have not been
+    /// boot-verified yet.
     /// </summary>
-    private static readonly string[] Suggested =
+    internal static readonly IReadOnlyList<ContainerImageInfo> Catalog =
     [
-        "mcr.microsoft.com/windows/servercore:ltsc2022",
-        "mcr.microsoft.com/windows/servercore:ltsc2025",
+        new ContainerImageInfo
+        {
+            Id = "windows-server-ltsc2025",
+            DisplayName = "Windows Server 2025 (full)",
+            Reference = "mcr.microsoft.com/windows/server:ltsc2025",
+            ApproxSizeGB = 5.5,
+            DescriptionKey = "ContainerImage.Desc.WindowsServer2025",
+        },
+        new ContainerImageInfo
+        {
+            Id = "windows-server-ltsc2022",
+            DisplayName = "Windows Server 2022 (full)",
+            Reference = "mcr.microsoft.com/windows/server:ltsc2022",
+            ApproxSizeGB = 5.0,
+            DescriptionKey = "ContainerImage.Desc.WindowsServer2022",
+        },
+        new ContainerImageInfo
+        {
+            Id = "windows-servercore-ltsc2025",
+            DisplayName = "Server Core 2025",
+            Reference = "mcr.microsoft.com/windows/servercore:ltsc2025",
+            ApproxSizeGB = 1.5,
+            DescriptionKey = "ContainerImage.Desc.ServerCore2025",
+        },
+        new ContainerImageInfo
+        {
+            Id = "windows-servercore-ltsc2022",
+            DisplayName = "Server Core 2022",
+            Reference = "mcr.microsoft.com/windows/servercore:ltsc2022",
+            ApproxSizeGB = 1.5,
+            DescriptionKey = "ContainerImage.Desc.ServerCore2022",
+        },
     ];
 
     private static readonly string[] ManifestListAccept =
@@ -43,6 +78,7 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
 
     private readonly IWcowLayerService _layers;
     private readonly ILogger<ContainerImageImporter> _logger;
+    private readonly HttpMessageHandler? _httpHandler;
 
     public ContainerImageImporter(IWcowLayerService layers, ILogger<ContainerImageImporter> logger)
     {
@@ -50,7 +86,18 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
         _logger = logger;
     }
 
-    public IReadOnlyList<string> SuggestedImages => Suggested;
+    internal ContainerImageImporter(
+        IWcowLayerService layers,
+        ILogger<ContainerImageImporter> logger,
+        HttpMessageHandler httpHandler)
+        : this(layers, logger)
+    {
+        _httpHandler = httpHandler;
+    }
+
+    public IReadOnlyList<string> SuggestedImages => Catalog.Select(image => image.Reference).ToArray();
+
+    public IReadOnlyList<ContainerImageInfo> ImageCatalog => Catalog;
 
     public async Task<string> ImportBaseLayerAsync(
         string reference,
@@ -60,19 +107,83 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
     {
         var image = ImageReference.Parse(string.IsNullOrWhiteSpace(reference) ? DefaultReference : reference);
         var destination = Path.GetFullPath(layerPath);
+        EnsureDestinationIsEmpty(destination);
 
+        var parent = Path.GetDirectoryName(destination)
+            ?? throw new SandboxValidationException($"The target layer path '{destination}' has no parent directory.");
+        Directory.CreateDirectory(parent);
+        var work = destination.TrimEnd('\\', '/') + ".wsm-" + Guid.NewGuid().ToString("N") + ".tmp";
+        Directory.CreateDirectory(work);
+
+        try
+        {
+            await ImportCoreAsync(image, work, progress, ct);
+            ct.ThrowIfCancellationRequested();
+            FinalizeImport(work, destination, ct);
+        }
+        catch
+        {
+            TryDeleteDirectory(work);
+            throw;
+        }
+
+        _logger.LogInformation("Base layer for {Image} is ready at '{Destination}'.", image, destination);
+        progress?.Report(new ContainerImageImportProgress(ContainerImageImportStage.Done, 1));
+        return destination;
+    }
+
+    private static void EnsureDestinationIsEmpty(string destination)
+    {
         if (Directory.Exists(destination) && Directory.EnumerateFileSystemEntries(destination).Any())
         {
             throw new SandboxValidationException(
                 $"The target layer directory '{destination}' is not empty; choose a new path.");
         }
+    }
 
-        Directory.CreateDirectory(destination);
+    private static void FinalizeImport(string work, string destination, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        try
+        {
+            EnsureDestinationIsEmpty(destination);
+            if (Directory.Exists(destination))
+            {
+                try
+                {
+                    Directory.Delete(destination, recursive: false);
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    // Another finalizer removed the still-empty directory.
+                }
+            }
 
-        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(30) };
+            ct.ThrowIfCancellationRequested();
+            Directory.Move(work, destination);
+        }
+        catch (IOException) when (Directory.Exists(destination)
+                                  && Directory.EnumerateFileSystemEntries(destination).Any())
+        {
+            throw new SandboxValidationException(
+                $"The target layer directory '{destination}' is not empty; choose a new path.");
+        }
+    }
+
+    private async Task ImportCoreAsync(
+        ImageReference image,
+        string destination,
+        IProgress<ContainerImageImportProgress>? progress,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var http = new HttpClient(_httpHandler ?? new HttpClientHandler(), disposeHandler: _httpHandler is null)
+        {
+            Timeout = TimeSpan.FromMinutes(30),
+        };
 
         // 1. Resolve the platform-specific manifest.
-        progress?.Report(new ContainerImageImportProgress("Resolving the image manifest"));
+        progress?.Report(new ContainerImageImportProgress(ContainerImageImportStage.ResolvingManifest));
         var manifest = await GetManifestAsync(http, image, ct);
         var (digest, size) = manifest.Layers.Count > 0
             ? (manifest.Layers[0].Digest, manifest.Layers[0].Size)
@@ -82,19 +193,23 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
             "Importing base layer {Digest} ({SizeMb} MB) of {Image} into '{Destination}'.",
             digest, size / (1024 * 1024), image, destination);
 
-        // 2. Download the base layer blob next to the destination.
-        var tarball = destination.TrimEnd('\\', '/') + ".layer.tgz";
-        await DownloadAsync(http, image, digest, tarball, progress, ct);
-
+        // 2. Download the base layer blob into this import's unique work directory.
+        var tarball = Path.Combine(destination, Guid.NewGuid().ToString("N") + ".layer.tgz");
         try
         {
-            // 3. Extract (Files/, UtilityVM/, ...) with the in-box tar.
-            progress?.Report(new ContainerImageImportProgress("Extracting the layer"));
-            ExtractWithTar(tarball, destination);
+            await DownloadAsync(http, image, digest, tarball, progress, ct);
+
+            // 3. Extract (Files/, UtilityVM/, ...).
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new ContainerImageImportProgress(ContainerImageImportStage.Extracting));
+            await ExtractWithTarAsync(tarball, destination, ct);
 
             // 4. Prepare it as a WCOW base layer (Hives links + blank VHDX).
-            progress?.Report(new ContainerImageImportProgress("Preparing the layer"));
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new ContainerImageImportProgress(ContainerImageImportStage.Preparing));
+            ct.ThrowIfCancellationRequested();
             _layers.ProcessBaseImage(destination);
+            ct.ThrowIfCancellationRequested();
 
             // 5. Record build/SKU so the isolation policy can evaluate it.
             var build = ContainerImageMetadata.TryReadBuildFromKernel(destination);
@@ -112,17 +227,11 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
         {
             TryDelete(tarball);
         }
-
-        _logger.LogInformation("Base layer for {Image} is ready at '{Destination}'.", image, destination);
-        progress?.Report(new ContainerImageImportProgress("Done", 1));
-        return destination;
     }
 
     /// <summary>Server images are the ones HCS exempts from the build-match rule.</summary>
     internal static bool IsServerRepository(string repository)
-        => repository.Contains("servercore", StringComparison.OrdinalIgnoreCase)
-           || repository.Contains("nanoserver", StringComparison.OrdinalIgnoreCase)
-           || repository.Contains("windows/server", StringComparison.OrdinalIgnoreCase);
+        => ContainerImagePaths.IsServerImageName(repository);
 
     private static async Task<ImageManifest> GetManifestAsync(HttpClient http, ImageReference image, CancellationToken ct)
     {
@@ -212,17 +321,21 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
             await target.WriteAsync(buffer.AsMemory(0, read), ct);
             copied += read;
             progress?.Report(new ContainerImageImportProgress(
-                "Downloading the base layer",
-                total is > 0 ? (double)copied / total.Value : null));
+                ContainerImageImportStage.Downloading,
+                total is > 0 ? (double)copied / total.Value : null,
+                BytesReceived: copied,
+                TotalBytes: total is > 0 ? total.Value : null));
         }
     }
 
-    private static void ExtractWithTar(string tarball, string destination)
+    private static async Task ExtractWithTarAsync(string tarball, string destination, CancellationToken ct)
     {
         var startInfo = new ProcessStartInfo("tar.exe")
         {
             UseShellExecute = false,
             CreateNoWindow = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
         };
         startInfo.ArgumentList.Add("-xf");
         startInfo.ArgumentList.Add(tarball);
@@ -232,13 +345,43 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
         using var process = Process.Start(startInfo)
             ?? throw new SandboxBackendException("Failed to start tar.exe to extract the image layer.", 0);
 
-        process.WaitForExit();
+        // Read both pipes asynchronously so a chatty tar cannot deadlock us, and
+        // keep its diagnosis: a bare "tar.exe exited with 1" is unusable when a
+        // layer contains an entry Windows will not create (long paths, reserved
+        // names, ...).
+        var stdout = process.StandardOutput.ReadToEndAsync(ct);
+        var stderr = process.StandardError.ReadToEndAsync(ct);
+        try
+        {
+            await process.WaitForExitAsync(ct);
+        }
+        catch (OperationCanceledException)
+        {
+            try
+            {
+                process.Kill(entireProcessTree: true);
+            }
+            catch
+            {
+                // Best effort; the process may have exited on its own.
+            }
+
+            throw;
+        }
+
+        var details = ((await stderr) + Environment.NewLine + (await stdout)).Trim();
+
         if (process.ExitCode != 0)
         {
             throw new SandboxBackendException(
-                $"Extracting the image layer failed (tar.exe exited with {process.ExitCode}).", 0);
+                $"Extracting the image layer failed (tar.exe exited with {process.ExitCode})."
+                + (details.Length == 0 ? string.Empty : $" tar said: {Truncate(details, 4000)}"),
+                0);
         }
     }
+
+    private static string Truncate(string value, int max)
+        => value.Length <= max ? value : value[..max] + " ...";
 
     private static void TryDelete(string path)
     {
@@ -252,6 +395,21 @@ internal sealed class ContainerImageImporter : IContainerImageImporter, ISinglet
         catch
         {
             // Best effort.
+        }
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+        }
+        catch
+        {
+            // Best effort; this path belongs only to the failed import.
         }
     }
 

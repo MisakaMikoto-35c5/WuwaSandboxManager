@@ -36,11 +36,26 @@ internal sealed class HcsComputeSystem : SafeHandleZeroOrMinusOneIsInvalid
 [ExposeServices(typeof(IHcsClient))]
 internal sealed class HcsClient : IHcsClient, ISingletonDependency
 {
+    private readonly Func<string, HcsComputeSystem>? _openForTermination;
+    private readonly Action<HcsComputeSystem, HcsOperation>? _terminate;
+
+    public HcsClient()
+    {
+    }
+
+    internal HcsClient(
+        Func<string, HcsComputeSystem> openForTermination,
+        Action<HcsComputeSystem, HcsOperation> terminate)
+    {
+        _openForTermination = openForTermination;
+        _terminate = terminate;
+    }
+
     public IReadOnlyList<HcsComputeSystemInfo> List(string? query = null)
     {
         using var operation = new HcsOperation();
         var hr = HcsNative.HcsEnumerateComputeSystems(query ?? "{}", operation.Handle);
-        var document = operation.Complete(hr, nameof(HcsNative.HcsEnumerateComputeSystems));
+        var document = operation.Complete(hr, nameof(HcsNative.HcsEnumerateComputeSystems), 30_000);
         return ParseList(document);
     }
 
@@ -157,19 +172,31 @@ internal sealed class HcsClient : IHcsClient, ISingletonDependency
         HcsComputeSystem system;
         try
         {
-            system = OpenHandle(id);
+            system = _openForTermination?.Invoke(id) ?? OpenHandle(id);
         }
         catch (SandboxNotFoundException)
         {
-            // Already gone: terminating a missing compute system is a no-op.
             return;
         }
 
         using (system)
+        using (var operation = new HcsOperation())
         {
-            using var operation = new HcsOperation();
-            var hr = HcsNative.HcsTerminateComputeSystem(system.Handle, operation.Handle, "{}");
-            operation.Complete(hr, nameof(HcsNative.HcsTerminateComputeSystem));
+            if (_terminate is not null)
+            {
+                _terminate(system, operation);
+                return;
+            }
+
+            var hr = HcsNative.HcsTerminateComputeSystem(system.Handle, operation.Handle, null);
+            try
+            {
+                operation.Complete(hr, nameof(HcsNative.HcsTerminateComputeSystem), 30_000);
+            }
+            catch (SandboxBackendException ex) when (ex.HResult == HcsErrors.HcsETerminated)
+            {
+                // A terminated system is the requested end state, not a failed stop.
+            }
         }
     }
 

@@ -8,7 +8,6 @@ using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
 using Wsm.Hcs.Checkpoint;
 using Wsm.Hcs.Interop;
-using Wsm.Hcs.Json.Sandbox;
 using Wsm.Hcs.Layout;
 using Wsm.Hcs.Network;
 using Wsm.Hcs.Storage;
@@ -17,17 +16,35 @@ using Wsm.Host.Elevation;
 namespace Wsm.Engine.Hcs;
 
 /// <summary>
-/// Sandbox engine driven directly by the Host Compute Service
-/// (<c>computecore.dll</c>). Unlike the gRPC control plane, this engine:
-/// <list type="bullet">
-///   <item>can run <b>multiple instances concurrently</b> (no licensing gate);</item>
-///   <item>can set the <b>virtual processor count</b>;</item>
-///   <item>can point the <b>base image layer</b> and <b>user-data disk</b> at custom paths;</item>
-///   <item>can create and restore <b>checkpoints</b>.</item>
-/// </list>
+/// Sandbox engine that runs the Windows Sandbox guest as a <b>container</b>
+/// created through the Container Management Service (<c>cmclient.dll</c>) on
+/// top of the Host Compute Service.
+/// <para>
+/// A new instance is created as a CMS container (type 32) whose guest comes
+/// from the platform's own Windows Sandbox runtime template. The container
+/// handle (<see cref="ICmsContainerSession"/>) owns the compute system the
+/// platform creates for it: it is held for the instance's whole lifetime and
+/// released in <see cref="StopAsync"/>, which is what stops the sandbox.
+/// </para>
+/// <para>
+/// The engine deliberately does <b>not</b> create or start a compute system
+/// itself (<c>HcsCreateComputeSystem</c>/<c>HcsStartComputeSystem</c>): a
+/// directly started guest resets during specialization on this platform
+/// (<c>0x80370106</c>), and a CMS failure is never answered with a direct
+/// cold start. A compute system that is already running (for example one
+/// another process started) is still adopted through
+/// <see cref="IHcsClient.Open"/>.
+/// </para>
+/// <para>
+/// Limits of the container path, recorded rather than faked: the guest OS, the
+/// user-data storage and the CPU count come from the platform's runtime
+/// template, so the recipe's base image, storage location/size and core count
+/// are not applied, folder mappings are not carried over, and checkpoints are
+/// not supported.
+/// </para>
 /// It requires an elevated process (HCS returns <c>0x8037011B</c> otherwise).
-/// Runtime folder mapping and in-guest process execution are not supported and
-/// fall back to the <see cref="ISandboxEngine"/> default-throwing members.
+/// Runtime folder mapping is not supported and falls back to the
+/// <see cref="ISandboxEngine"/> default-throwing members.
 /// </summary>
 [ExposeServices(typeof(ISandboxEngine))]
 internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
@@ -37,8 +54,8 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         "Run WindowsSandboxManager as Administrator (or as a member of the Hyper-V Administrators group).";
 
     private readonly IHcsClient _hcs;
+    private readonly ICmsClient _cms;
     private readonly IHcsHostLayout _layout;
-    private readonly ISandboxVmJsonBuilder _json;
     private readonly ISandboxStorageProvisioner _storage;
     private readonly ICheckpointService _checkpoints;
     private readonly IHnsNetworkService _network;
@@ -46,13 +63,14 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     private readonly ILogger<HcsSandboxEngine> _logger;
 
     /// <summary>
-    /// Live compute systems created by this engine, keyed by compute-system id.
-    /// The native <c>HCS_SYSTEM</c> handle <b>must</b> be held for the instance's
-    /// whole lifetime: the configuration sets
-    /// <c>ShouldTerminateOnLastHandleClosed=true</c>, so dropping the handle (as
-    /// a <c>using</c> in <see cref="StartAsync"/> would) terminates the sandbox
-    /// the instant the start call returns. The handle is released in
-    /// <see cref="StopAsync"/>, which is what terminates the compute system.
+    /// Live sandboxes created by this engine, keyed by sandbox id.
+    /// The handle <b>must</b> be held for the instance's whole lifetime: for a
+    /// container it is the CMS container session (releasing it is what stops
+    /// the compute system the platform created for the container), and for an
+    /// adopted system it is the native <c>HCS_SYSTEM</c> handle (the
+    /// configuration sets <c>ShouldTerminateOnLastHandleClosed=true</c>, so
+    /// dropping it terminates the sandbox). The handle is released in
+    /// <see cref="StopAsync"/>.
     /// The runtime info is cached alongside so <see cref="GetRuntimeAsync"/> can
     /// report the real connection settings (RAIL mode, full-screen, title, …)
     /// rather than a synthesized default.
@@ -60,12 +78,18 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     private readonly ConcurrentDictionary<string, LiveSystem> _systems =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A live sandbox. <see cref="Handle"/> is the CMS container session for a
+    /// container this engine started and the compute-system handle for an
+    /// adopted one; <see cref="Adopted"/> tells the stop path which of the two
+    /// it is.
+    /// </summary>
     private sealed record LiveSystem(IDisposable Handle, SandboxRuntimeInfo Runtime, bool Adopted);
 
     public HcsSandboxEngine(
         IHcsClient hcs,
+        ICmsClient cms,
         IHcsHostLayout layout,
-        ISandboxVmJsonBuilder json,
         ISandboxStorageProvisioner storage,
         ICheckpointService checkpoints,
         IHnsNetworkService network,
@@ -73,8 +97,8 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         ILogger<HcsSandboxEngine> logger)
     {
         _hcs = hcs;
+        _cms = cms;
         _layout = layout;
-        _json = json;
         _storage = storage;
         _checkpoints = checkpoints;
         _network = network;
@@ -88,13 +112,20 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
 
     public bool IsAvailable => _elevation.IsElevated;
 
+    /// <summary>
+    /// The capabilities of the container path. Only what the platform's runtime
+    /// template actually delivers is claimed: the guest OS, its storage and its
+    /// CPU count come from the template (the recipe's base image, storage
+    /// location and core count are not applied), folder mappings are not
+    /// carried over and checkpoints are not implemented for a container.
+    /// </summary>
     public SandboxEngineCapabilities Capabilities => new()
     {
         SupportsMultipleInstances = true,
-        SupportsCpuConfiguration = true,
-        SupportsCustomStorageLocation = true,
-        SupportsCustomBaseImage = true,
-        SupportsCheckpoints = true,
+        SupportsCpuConfiguration = false,
+        SupportsCustomStorageLocation = false,
+        SupportsCustomBaseImage = false,
+        SupportsCheckpoints = false,
         SupportsRuntimeFolderMapping = false,
         SupportsProcessExecution = true,
         SupportsEnumeration = true,
@@ -123,18 +154,13 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
 
         // TCP RDP rides the guest NIC: without networking there is nothing to
         // connect to. Reject the contradictory configuration before anything
-        // (storage, endpoint, compute system) is created.
+        // (storage, container) is created.
         if (recipe.Transport == RdpTransportKind.Tcp && recipe.Networking == NetworkingMode.Disabled)
         {
             throw new SandboxValidationException(
                 "The TCP RDP transport requires networking: set Networking to Enabled/Default, " +
                 "or switch the sandbox back to the named-pipe transport.");
         }
-
-        var baseLayer = _layout.ResolveBaseLayerPath()
-            ?? throw new SandboxNotSupportedException(
-                "No usable base OS image layer was found under " +
-                $"{_layout.LayersFolder}. Start Windows Sandbox once so the base layer is provisioned.");
 
         var storageDirectory = recipe.Storage.HasCustomLocation
             ? recipe.Storage.StoragePath!
@@ -154,199 +180,154 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
                 ex);
         }
 
-        // Attach an HNS endpoint at creation time so the guest boots with a NIC:
-        // hot-adding a network adapter to a running utility VM is rejected by
-        // HCS (0x80070057). A system that is already running (to be adopted)
-        // carries its own endpoint; touching HNS for it here could detach the
-        // NIC from under the live VM, so it is left alone.
-        var endpointId = IsRunning(id) || recipe.Networking == NetworkingMode.Disabled
-            ? null
-            : CreateGuestEndpoint(id);
+        // The container runs the platform's own Windows Sandbox template: its
+        // guest OS, its storage and its CPU count are the platform's. Record
+        // the recipe settings that cannot be honoured instead of dropping them
+        // silently — the data preparation itself (the storage directory) stays.
+        LogContainerLimits(id, recipe, storage);
 
-        var rdpAccessSids = ResolveRdpAccessSids();
-
-        var definition = new HcsSandboxDefinition
+        // A compute system that is already running (typically one another
+        // process started and still owns) is adopted as-is; anything else is a
+        // new container. Starting a sandbox is therefore idempotent: an
+        // already-running sandbox no longer fails with "a compute system with
+        // that id already exists" and no longer faults the instance, so the
+        // caller can go straight on to connect.
+        if (IsRunning(id))
         {
-            Id = id.ToString(),
-            BaseLayerPath = baseLayer,
-            StorageDiskPath = storage.DiskPath,
-            GuestStatePath = storage.GuestStatePath,
-            DumpFilePath = EnsureDumpPlaceholder(storageDirectory, id.ToString()),
-            MemoryMb = (uint)recipe.Memory.MemoryMb,
-            CpuCount = recipe.Cpu.CoreCount,
-            EnableNetworking = recipe.Networking != NetworkingMode.Disabled,
-            NetworkEndpointId = endpointId,
-            MappedFolders = recipe.MappedFolders
-                .Select(f => new HcsMappedFolder(f.HostFolder, f.SandboxFolder, f.ReadOnly))
-                .ToArray(),
-            RdpNamedPipe = $@"\\.\pipe\{id}",
-            RdpAccessSids = rdpAccessSids,
-
-            // The platform's full HvSocket service table: the guest's interactive
-            // session (shell) bootstrap is wired to these services, and with only
-            // the built-in LSM/NLM pair a full-desktop RDP logon is arbitrated and
-            // then dropped without ever starting the shell (the black desktop).
-            AdditionalHvSocketServices = HcsSandboxConstants.PlatformAdditionalHvSocketServices(
-                rdpAccessSids.FirstOrDefault()),
-        };
-
-        var json = _json.Build(definition);
-        _logger.LogInformation(
-            "Creating HCS compute system {SandboxId} (base={BaseLayer}, storage={StorageDirectory}, " +
-            "memory={MemoryMb}MB, cpus={CpuCount})",
-            id, baseLayer, storage.Directory, definition.MemoryMb, definition.CpuCount);
-
-        var (system, adopted) = CreateOrAdopt(id, json);
-
-        string accountUser;
-        string accountPassword;
-
-        // Set when the sandbox opted into TCP and its RDP-Tcp listener answers;
-        // the runtime then reports the TCP transport instead of the named pipe.
-        // Named-pipe sandboxes never probe, so this stays null for them.
-        string? guestIp = null;
-
-        if (adopted)
-        {
-            // The compute system was already running (typically started by another
-            // process, e.g. `wsm host`, and still up). It is already configured and
-            // provisioned with the deterministic credential, so adopt it as-is.
-            accountUser = string.IsNullOrWhiteSpace(recipe.AccountUser) ? DefaultGuestUser : recipe.AccountUser!;
-            accountPassword = string.IsNullOrWhiteSpace(recipe.AccountPassword)
-                ? DefaultGuestPassword(id)
-                : recipe.AccountPassword!;
-            _logger.LogInformation(
-                "Sandbox {SandboxId} was already running; adopted the existing compute system " +
-                "(skipping start and guest provisioning).",
-                id);
-
-            // The credential is not persisted anywhere, so re-apply it: the account's
-            // password may have been set by a previous process (or is simply unknown),
-            // and RDP needs the current one or the logon is refused.
-            CheckGuest(id.ToString(), $"net user {accountUser} {accountPassword}");
-            CheckGuest(id.ToString(), $"net user {accountUser} /active:yes");
-
-            // The adopted system was started by another process (with its own
-            // endpoint attached at creation time), so only probe, and only when
-            // the caller asked for TCP: the guest is long past boot, DHCP has
-            // settled, and the listener must already be up — restarting
-            // TermService would kick a live session.
-            if (recipe.Transport == RdpTransportKind.Tcp)
-            {
-                guestIp = EnableTcpRdp(id, waitForDhcp: false, allowListenerRestart: false);
-                if (guestIp is null)
-                {
-                    system.Dispose();
-                    throw new SandboxBackendException(
-                        $"The TCP RDP transport was requested for sandbox {id}, but the adopted " +
-                        "compute system has no reachable guest listener on 3389 (it may have been " +
-                        "started without TCP, e.g. by another process in named-pipe mode). Stop it " +
-                        "and start the sandbox again, or switch it back to the named-pipe transport.",
-                        0);
-                }
-            }
-            else if (HasStaleTcpConfig(id.ToString()))
-            {
-                // Another process owns this system's lifecycle, so the revert
-                // (which needs a TermService restart) is not safe to run here:
-                // it would kick that process's live session. Warn instead.
-                _logger.LogWarning(
-                    "Sandbox {SandboxId} has a leftover TCP RDP configuration from a previous TCP run; " +
-                    "a named-pipe session may stall against it. Stop and start the sandbox to revert it.",
-                    id);
-            }
+            return Task.FromResult(AdoptRunningSystem(id, recipe));
         }
-        else
+
+        return Task.FromResult(StartCmsContainer(id, recipe, cancellationToken));
+    }
+
+    /// <summary>
+    /// Records the recipe settings a CMS container cannot honour, so the
+    /// limitation shows up in the log instead of being silently dropped. The
+    /// data preparation is unchanged: the storage directory is provisioned (and
+    /// removed again on delete) — it is simply not the disk the container boots
+    /// from, because the container runs the platform's own storage.
+    /// </summary>
+    private void LogContainerLimits(SandboxInstanceId id, SandboxRecipe recipe, StorageLayout storage)
+    {
+        var ignored = new List<string>();
+
+        if (recipe.Storage.HasCustomLocation)
         {
-            try
-            {
-                // The compute system runs as a different identity than this process,
-                // so it needs explicit access to every file backing the sandbox.
-                // Storage under ProgramData inherits a broad ACL, but the default
-                // per-user Documents location does not: before this the parent base
-                // copy (sandbox.base.vhdx) was never granted, so Start failed with
-                // 0xC03A0016 ("the process lacks permission"). The disk/guest-state
-                // files are mandatory, so a failed grant is surfaced (actionable)
-                // rather than swallowed; every other file in the directory — the
-                // crash-dump placeholder, and anything a future provisioner adds —
-                // is granted best-effort, as is the directory itself.
-                GrantDiskFileAccess(id.ToString(), storage.DiskPath);
-                GrantDiskFileAccess(id.ToString(), storage.GuestStatePath);
+            ignored.Add($"the custom storage location '{recipe.Storage.StoragePath}'");
+        }
 
-                // The parent base disk is, by default, the platform's own OS image
-                // that lives outside the sandbox folder (it is referenced, never
-                // copied), so it already carries a broad ACL and needs no grant. Only
-                // a base disk that lives inside the folder (an explicitly configured
-                // image) is granted, and then mandatorily.
-                if (!string.IsNullOrWhiteSpace(storage.BaseDiskPath)
-                    && IsWithinDirectory(storage.BaseDiskPath, storage.Directory))
-                {
-                    GrantDiskFileAccess(id.ToString(), storage.BaseDiskPath);
-                }
+        if (recipe.MappedFolders.Count > 0)
+        {
+            ignored.Add($"{recipe.MappedFolders.Count} mapped folder(s)");
+        }
 
-                GrantRemainingStorageFilesQuietly(id.ToString(), storage);
-                GrantVmAccessQuietly(id.ToString(), storage.Directory);
+        if (recipe.Cpu != SandboxCpuConfiguration.Default())
+        {
+            ignored.Add($"the virtual processor count ({recipe.Cpu.CoreCount})");
+        }
 
-                _hcs.Start(id.ToString());
-            }
-            catch (SandboxBackendException ex)
-            {
-                system.Dispose();
-                DeleteGuestEndpointQuietly(id);
-                _logger.LogError(ex, "HCS rejected or failed to start compute system {SandboxId}", id);
-                throw new SandboxBackendException(
-                    $"HCS rejected the configuration or failed to start sandbox {id}: {ex.Message}",
-                    ex.HResult,
-                    ex);
-            }
-            catch (SandboxDomainException)
-            {
-                system.Dispose();
-                DeleteGuestEndpointQuietly(id);
-                throw;
-            }
-            catch
-            {
-                system.Dispose();
-                DeleteGuestEndpointQuietly(id);
-                throw;
-            }
+        if (ignored.Count == 0)
+        {
+            return;
+        }
 
+        _logger.LogWarning(
+            "Sandbox {SandboxId} runs the platform's Windows Sandbox template, which does not apply {Settings}. " +
+            "The user-data storage prepared at '{StorageDirectory}' is kept for the instance, but the container " +
+            "boots from the platform's own storage.",
+            id,
+            string.Join(", ", ignored),
+            storage.Directory);
+    }
+
+    /// <summary>
+    /// Creates and starts the sandbox container through the Container
+    /// Management Service and provisions the guest exactly like the platform's
+    /// own <c>WindowsSandboxServer</c> does.
+    /// <para>
+    /// The container handle owns the compute system the platform creates for
+    /// the container: it is kept for the instance's whole lifetime (see
+    /// <see cref="RememberSystem"/>) and released in <see cref="StopAsync"/>,
+    /// which is what stops the sandbox. The engine never creates or starts a
+    /// compute system itself, and a CMS failure is never answered with a
+    /// direct cold start — a directly started guest resets during
+    /// specialization on this platform.
+    /// </para>
+    /// </summary>
+    private SandboxRuntimeInfo StartCmsContainer(
+        SandboxInstanceId id,
+        SandboxRecipe recipe,
+        CancellationToken cancellationToken)
+    {
+        var key = id.ToString();
+
+        ICmsContainerSession session;
+        try
+        {
+            session = _cms.Start(
+                new CmsStartOptions(
+                    key,
+                    (uint)recipe.Memory.MemoryMb,
+                    recipe.Networking != NetworkingMode.Disabled),
+                CmsStartTimeout,
+                cancellationToken);
+        }
+        catch (SandboxBackendException ex)
+        {
+            _logger.LogError(ex, "CMS rejected or failed to start the container for sandbox {SandboxId}", id);
+            throw new SandboxBackendException(
+                $"CMS rejected the configuration or failed to start sandbox {id}: {ex.Message}",
+                ex.HResult,
+                ex);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Starting the container for sandbox {SandboxId} failed", id);
+            throw new SandboxBackendException(
+                $"Failed to start sandbox {id} through the Container Management Service: {ex.Message}",
+                ex.HResult,
+                ex);
+        }
+
+        try
+        {
             // Mirror the platform's own guest set-up: enable the WDAGUtilityAccount
             // with a known password so the sandbox can actually be reached over RDP.
-            (accountUser, accountPassword) = ProvisionGuestAccount(id, recipe);
+            var (accountUser, accountPassword) = ProvisionGuestAccount(id, recipe);
 
-            // Open TCP RDP on the freshly attached NIC, but only when the
-            // sandbox opted into TCP: the named-pipe (EnhancedModeVideo)
-            // transport arbitrates a single interactive session across ALL
-            // sandboxes on the host, so parallel connects kick each other off,
-            // while TCP 3389 has no such global arbitration. The pipe stays the
-            // default: it is faster (VMBus, no TCP stack or ICS NAT) and needs
-            // no guest changes. A requested TCP transport that never comes up
-            // fails the start — silently staying on the pipe would surface
-            // later as exactly the session-kicking the user switched away from.
+            // Set when the sandbox opted into TCP and its RDP-Tcp listener answers;
+            // the runtime then reports the TCP transport instead of the named pipe.
+            // Named-pipe sandboxes never probe, so this stays null for them.
+            string? guestIp = null;
+
             if (recipe.Transport == RdpTransportKind.Tcp)
             {
+                // Open TCP RDP on the guest's NIC, but only when the sandbox opted
+                // into TCP: the named-pipe (EnhancedModeVideo) transport arbitrates
+                // a single interactive session across ALL sandboxes on the host, so
+                // parallel connects kick each other off, while TCP 3389 has no such
+                // global arbitration. The pipe stays the default: it is faster
+                // (VMBus, no TCP stack or ICS NAT) and needs no guest changes. A
+                // requested TCP transport that never comes up fails the start —
+                // silently staying on the pipe would surface later as exactly the
+                // session-kicking the user switched away from.
                 try
                 {
-                    guestIp = endpointId is null
-                        ? null
-                        : EnableTcpRdp(id, waitForDhcp: true, allowListenerRestart: true);
+                    guestIp = EnableTcpRdp(id, waitForDhcp: true, allowListenerRestart: true);
                 }
                 catch
                 {
-                    StopFailedTcpStart(id, system);
+                    StopFailedTcpStart(id, session);
                     throw;
                 }
 
                 if (guestIp is null)
                 {
-                    StopFailedTcpStart(id, system);
+                    StopFailedTcpStart(id, session);
                     throw new SandboxBackendException(
                         $"The TCP RDP transport was requested for sandbox {id}, but the guest " +
                         "listener on 3389 never came up (see the warnings for the failing stage: " +
-                        "endpoint, DHCP or listener). Retry, or switch the sandbox back to the " +
-                        "named-pipe transport.",
+                        "DHCP or listener). Retry, or switch the sandbox back to the named-pipe transport.",
                         0);
                 }
             }
@@ -364,74 +345,149 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
                 }
                 catch
                 {
-                    StopFailedTcpStart(id, system);
+                    StopFailedTcpStart(id, session);
                     throw;
                 }
             }
+
+            var runtime = new SandboxRuntimeInfo
+            {
+                SandboxId = id,
+                VmId = id.Value,
+                Transport = guestIp is not null ? RdpTransportKind.Tcp : RdpTransportKind.NamedPipe,
+                IpAddress = guestIp ?? string.Empty,
+                IpAddresses = guestIp is not null ? [guestIp] : Array.Empty<string>(),
+                RailMode = recipe.RailMode,
+                RailProgram = recipe.ResolvedRailProgram,
+                FullScreen = recipe.FullScreen,
+                WindowTitle = recipe.Name.Value,
+
+                // The credential travels with the runtime. The RDP client must supply it
+                // or the WDAG guest stays at its logon screen (the black desktop): it does
+                // not auto-logon on its own, and RDP is the only way in.
+                UserName = accountUser,
+                Password = accountPassword,
+                Redirections = recipe.Redirections,
+            };
+
+            // Keep the container handle (and the runtime info) for the instance's
+            // lifetime; releasing it is what stops the sandbox.
+            RememberSystem(key, session, runtime, adopted: false);
+
+            return runtime;
         }
-
-        var runtime = new SandboxRuntimeInfo
+        catch
         {
-            SandboxId = id,
-            VmId = id.Value,
-            Transport = guestIp is not null ? RdpTransportKind.Tcp : RdpTransportKind.NamedPipe,
-            IpAddress = guestIp ?? string.Empty,
-            IpAddresses = guestIp is not null ? [guestIp] : Array.Empty<string>(),
-            RailMode = recipe.RailMode,
-            RailProgram = recipe.ResolvedRailProgram,
-            FullScreen = recipe.FullScreen,
-            WindowTitle = recipe.Name.Value,
+            // A failure after the container is up must release it again, so no
+            // container is left running behind a failed start.
+            try
+            {
+                session.Dispose();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Releasing the container of {SandboxId} failed.", key);
+            }
 
-            // The credential travels with the runtime. The RDP client must supply it
-            // or the WDAG guest stays at its logon screen (the black desktop): it does
-            // not auto-logon on its own, and RDP is the only way in.
-            UserName = accountUser,
-            Password = accountPassword,
-            Redirections = recipe.Redirections,
-        };
-
-        // Keep the handle (and the runtime info) for the instance's lifetime;
-        // releasing it is what stops the sandbox.
-        RememberSystem(id.ToString(), system, runtime, adopted);
-
-        return Task.FromResult(runtime);
+            throw;
+        }
     }
 
     /// <summary>
-    /// Creates the compute system, or <b>adopts</b> the existing one when a system
-    /// with this id is already running. Starting a sandbox is therefore
-    /// idempotent: an already-running sandbox (for example one held by
-    /// <c>wsm host</c> in another process) no longer fails with "a compute system
-    /// with that id already exists" and no longer faults the instance, so the
-    /// caller can go straight on to connect.
+    /// Adopts a compute system that is already running (typically one another
+    /// process started, e.g. <c>wsm host</c>, and still up). It is already
+    /// configured and provisioned with the deterministic credential, so it is
+    /// taken as it is: no start, no guest re-provisioning beyond re-applying
+    /// the credential (it is never persisted anywhere), and the caller still
+    /// gets a usable runtime.
     /// </summary>
-    private (IDisposable Handle, bool Adopted) CreateOrAdopt(
-        SandboxInstanceId id,
-        string json)
+    private SandboxRuntimeInfo AdoptRunningSystem(SandboxInstanceId id, SandboxRecipe recipe)
     {
+        var key = id.ToString();
+
+        IDisposable handle;
         try
         {
-            return (_hcs.Create(id.ToString(), json), false);
+            handle = _hcs.Open(key);
         }
-        catch (Exception ex) when (IsRunning(id))
+        catch (Exception ex)
         {
+            _logger.LogWarning(ex, "Unable to adopt the running compute system {SandboxId}.", id);
+            throw;
+        }
+
+        try
+        {
+            var accountUser = string.IsNullOrWhiteSpace(recipe.AccountUser) ? DefaultGuestUser : recipe.AccountUser!;
+            var accountPassword = string.IsNullOrWhiteSpace(recipe.AccountPassword)
+                ? DefaultGuestPassword(id)
+                : recipe.AccountPassword!;
+
             _logger.LogInformation(
-                ex,
-                "A compute system with id {SandboxId} already exists and is running; adopting it.",
+                "Sandbox {SandboxId} was already running; adopted the existing compute system " +
+                "(skipping start and guest provisioning).",
                 id);
 
-            try
+            // The credential is not persisted anywhere, so re-apply it: the account's
+            // password may have been set by a previous process (or is simply unknown),
+            // and RDP needs the current one or the logon is refused.
+            CheckGuest(key, $"net user {accountUser} {accountPassword}");
+            CheckGuest(key, $"net user {accountUser} /active:yes");
+
+            // The adopted system was started by another process (with its own
+            // endpoint attached at creation time), so only probe, and only when
+            // the caller asked for TCP: the guest is long past boot, DHCP has
+            // settled, and the listener must already be up — restarting
+            // TermService would kick a live session.
+            string? guestIp = null;
+            if (recipe.Transport == RdpTransportKind.Tcp)
             {
-                return (_hcs.Open(id.ToString()), true);
+                guestIp = EnableTcpRdp(id, waitForDhcp: false, allowListenerRestart: false);
+                if (guestIp is null)
+                {
+                    throw new SandboxBackendException(
+                        $"The TCP RDP transport was requested for sandbox {id}, but the adopted " +
+                        "compute system has no reachable guest listener on 3389 (it may have been " +
+                        "started without TCP, e.g. by another process in named-pipe mode). Stop it " +
+                        "and start the sandbox again, or switch it back to the named-pipe transport.",
+                        0);
+                }
             }
-            catch (Exception openEx)
+            else if (HasStaleTcpConfig(key))
             {
+                // Another process owns this system's lifecycle, so the revert
+                // (which needs a TermService restart) is not safe to run here:
+                // it would kick that process's live session. Warn instead.
                 _logger.LogWarning(
-                    openEx,
-                    "Unable to adopt the running compute system {SandboxId}.",
+                    "Sandbox {SandboxId} has a leftover TCP RDP configuration from a previous TCP run; " +
+                    "a named-pipe session may stall against it. Stop and start the sandbox to revert it.",
                     id);
-                throw;
             }
+
+            var runtime = new SandboxRuntimeInfo
+            {
+                SandboxId = id,
+                VmId = id.Value,
+                Transport = guestIp is not null ? RdpTransportKind.Tcp : RdpTransportKind.NamedPipe,
+                IpAddress = guestIp ?? string.Empty,
+                IpAddresses = guestIp is not null ? [guestIp] : Array.Empty<string>(),
+                RailMode = recipe.RailMode,
+                RailProgram = recipe.ResolvedRailProgram,
+                FullScreen = recipe.FullScreen,
+                WindowTitle = recipe.Name.Value,
+                UserName = accountUser,
+                Password = accountPassword,
+                Redirections = recipe.Redirections,
+            };
+
+            RememberSystem(key, handle, runtime, adopted: true);
+
+            return runtime;
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
         }
     }
 
@@ -601,8 +657,10 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     }
 
     /// <summary>
-    /// Endpoint names are deterministic, so <see cref="StopAsync"/> (and a
-    /// later process cleaning up) can find the endpoint without any state.
+    /// The deterministic name of the HNS endpoint an earlier, directly started
+    /// compute system used. A container owns no endpoint of its own (its NIC
+    /// belongs to the platform's runtime template), so this name is only used
+    /// to clean up what such an earlier run left behind — without any state.
     /// </summary>
     private static string GuestEndpointName(SandboxInstanceId id) => $"wsm-{id.Value:N}";
 
@@ -620,69 +678,47 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     }
 
     /// <summary>
-    /// Cleans up a fresh system whose requested TCP transport never came up (or
-    /// whose setup threw). The guest already booted, so dropping the handle
-    /// alone would not reliably stop it (ShouldTerminateOnLastHandleClosed is
-    /// not honoured — the same reason <see cref="StopAsync"/> does explicit
-    /// shutdown), and deleting the endpoint first would detach the NIC from
-    /// under the live VM. Runs the same deterministic stop, then releases the
-    /// handle, then removes the endpoint. Never throws: the original failure
-    /// is what the caller propagates.
+    /// Cleans up a container whose requested TCP transport never came up (or
+    /// whose setup threw). The container handle is released first — that is
+    /// what stops the container — and the compute system is then waited for, so
+    /// a failed start never leaves a live VM behind. Never throws: the
+    /// original failure is what the caller propagates.
     /// </summary>
-    private void StopFailedTcpStart(SandboxInstanceId id, IDisposable system)
+    private void StopFailedTcpStart(SandboxInstanceId id, IDisposable container)
     {
         var key = id.ToString();
+
         try
         {
-            StopComputeSystem(key, CancellationToken.None);
+            container.Dispose();
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Stopping the failed TCP start of {SandboxId} failed (continuing).", key);
+            _logger.LogDebug(ex, "Releasing the container of {SandboxId} failed (continuing).", key);
         }
 
         try
         {
-            system.Dispose();
+            if (!WaitUntilGone(key, StoppedPollTimeout, CancellationToken.None))
+            {
+                try
+                {
+                    _hcs.Terminate(key);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogDebug(ex, "Terminating the container of {SandboxId} failed (continuing).", key);
+                }
+
+                WaitUntilGone(key, TerminatedPollTimeout, CancellationToken.None);
+            }
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Releasing the compute-system handle of {SandboxId} failed (continuing).", key);
+            _logger.LogDebug(ex, "Waiting for the container of {SandboxId} to go away failed (continuing).", key);
         }
 
         DeleteGuestEndpointQuietly(id);
-    }
-
-    /// <summary>
-    /// Creates the HNS NAT endpoint the sandbox boots with and returns its id.
-    /// Prefers an existing NAT/ICS network (the Hyper-V "Default Switch"); the
-    /// <c>wsm-nat</c> network is created when the host has none. A stale
-    /// endpoint left behind by an instance that stopped uncleanly is removed
-    /// first (names are deterministic). Best effort: on failure the sandbox
-    /// boots without a NIC — acceptable for the named-pipe transport, while a
-    /// TCP-transport caller turns the null into a start failure.
-    /// </summary>
-    private string? CreateGuestEndpoint(SandboxInstanceId id)
-    {
-        var name = GuestEndpointName(id);
-        try
-        {
-            var networkId = _network.GetOrCreateNatNetworkIdAsync().GetAwaiter().GetResult();
-            _network.DeleteEndpointByNameAsync(name).GetAwaiter().GetResult();
-            var endpointId = _network.CreateNatEndpointAsync(networkId, name).GetAwaiter().GetResult();
-            _logger.LogInformation(
-                "Created HNS endpoint {EndpointName} ({EndpointId}) on network {NetworkId} for sandbox {SandboxId}.",
-                name, endpointId, networkId, id);
-            return endpointId;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogWarning(
-                ex,
-                "Failed to create an HNS endpoint for sandbox {SandboxId}; it will run without a NIC (pipe-only, single-session RDP).",
-                id);
-            return null;
-        }
     }
 
     /// <summary>
@@ -812,12 +848,13 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     /// its RDP-Tcp listener answers, null otherwise. Read-only — it never
     /// touches the guest configuration.
     /// <para>
-    /// The HNS endpoint created at start is the authoritative source: its name
-    /// is deterministic and its MAC pins the guest NIC, so every process finds
-    /// the same address. Scraping the first non-APIPA address off
-    /// <c>ipconfig</c> (the old behaviour) is non-deterministic — adapter
-    /// order varies between processes and a DHCP re-lease changes it — and
-    /// sent reconnects to an address the guest did not answer on.
+    /// When the host still has the deterministic HNS endpoint of an earlier run
+    /// (its name is derived from the sandbox id and its MAC pins the guest NIC),
+    /// that endpoint is the authoritative source and every process finds the
+    /// same address. A container started by this engine owns no endpoint — its
+    /// NIC belongs to the platform's runtime template — so the address is read
+    /// from the guest itself, which is non-deterministic: adapter order varies
+    /// between processes and a DHCP re-lease changes it.
     /// </para>
     /// </summary>
     private string? ProbeTcpTransport(SandboxInstanceId id)
@@ -1081,50 +1118,11 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     }
 
     /// <summary>
-    /// The SIDs allowed to open the EnhancedModeVideo RDP named pipe. The
-    /// connecting process (the app / CLI) runs as the interactive user, so that
-    /// user's SID plus SYSTEM and Administrators are granted; without this the
-    /// RDPBASE connector fails with E_ACCESSDENIED (0x80070005).
+    /// How long the CMS activity may take to report the started container.
+    /// The container is created and started by the platform, so the budget
+    /// covers the whole boot, not just the API call.
     /// </summary>
-    private static IReadOnlyList<string> ResolveRdpAccessSids()
-    {
-        var sids = new List<string>();
-
-        try
-        {
-            var current = System.Security.Principal.WindowsIdentity.GetCurrent().User;
-            if (current is not null)
-            {
-                sids.Add(current.Value);
-            }
-        }
-        catch
-        {
-            // Fall through to the well-known SIDs below.
-        }
-
-        sids.Add("S-1-5-18");       // LOCAL SYSTEM
-        sids.Add("S-1-5-32-544");   // BUILTIN\Administrators
-        return sids;
-    }
-
-    /// <summary>True when <paramref name="path"/> is inside <paramref name="directory"/>.</summary>
-    private static bool IsWithinDirectory(string path, string directory)
-    {
-        try
-        {
-            var fullPath = Path.GetFullPath(path);
-            var fullDirectory = Path.GetFullPath(directory)
-                .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-
-            return fullPath.StartsWith(fullDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
-                   string.Equals(fullPath, fullDirectory, StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
-    }
+    internal TimeSpan CmsStartTimeout { get; set; } = TimeSpan.FromSeconds(120);
 
     // Stop/delete timing budgets. Mutable internally so tests can shrink them;
     // production uses the defaults.
@@ -1173,7 +1171,7 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
 
         try
         {
-            await Task.Run(() => StopComputeSystem(key, cancellationToken), cancellationToken).ConfigureAwait(false);
+            await Task.Run(() => StopComputeSystem(key, live, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -1185,7 +1183,8 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex, "Releasing the compute-system handle for {SandboxId} failed.", key);
+                    _logger.LogDebug(ex, "Releasing the {Kind} handle for {SandboxId} failed.",
+                        live.Adopted ? "compute-system" : "container", key);
                 }
             }
 
@@ -1201,27 +1200,39 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     }
 
     /// <summary>
-    /// Deterministically stops the compute system: graceful ACPI shutdown first,
+    /// Deterministically stops the sandbox and returns only when the compute
+    /// system is gone, so a caller that deletes the storage next does not race
+    /// the platform's file handles.
+    /// <para>
+    /// A container this engine started is owned by its CMS container handle:
+    /// releasing the handle is the stop (the platform shuts the container down
+    /// and deletes the compute system it created for it). An adopted or
+    /// foreign system is stopped the HCS way: a graceful ACPI shutdown first,
     /// a bounded poll for the system to disappear, then an explicit terminate
-    /// when the graceful path stalls. Returns only when the system is gone, so a
-    /// caller that deletes the storage next does not race vmwp's file handles.
-    /// Works the same for systems this process created and for adopted/foreign
-    /// ones. Throws when the system survives every escalation — a survivor must
-    /// never be reported as stopped.
+    /// when the graceful path stalls. Throws when the system survives every
+    /// escalation — a survivor must never be reported as stopped.
+    /// </para>
     /// </summary>
-    private void StopComputeSystem(string key, CancellationToken cancellationToken)
+    private void StopComputeSystem(string key, LiveSystem? live, CancellationToken cancellationToken)
     {
-        try
+        if (live is { Adopted: false })
         {
-            _hcs.Shutdown(key, (uint)ShutdownWaitTimeout.TotalMilliseconds);
+            ReleaseContainer(live, key);
         }
-        catch (SandboxNotFoundException)
+        else
         {
-            return; // Already gone.
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Graceful shutdown of {SandboxId} could not be requested; escalating.", key);
+            try
+            {
+                _hcs.Shutdown(key, (uint)ShutdownWaitTimeout.TotalMilliseconds);
+            }
+            catch (SandboxNotFoundException)
+            {
+                return; // Already gone.
+            }
+            catch (Exception ex)
+            {
+                _logger.LogDebug(ex, "Graceful shutdown of {SandboxId} could not be requested; escalating.", key);
+            }
         }
 
         if (WaitUntilGone(key, StoppedPollTimeout, cancellationToken))
@@ -1230,7 +1241,7 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         }
 
         _logger.LogWarning(
-            "Sandbox {SandboxId} did not stop within {TimeoutSeconds}s of the shutdown request; terminating it.",
+            "Sandbox {SandboxId} did not stop within {TimeoutSeconds}s of the stop request; terminating it.",
             key, StoppedPollTimeout.TotalSeconds);
 
         try
@@ -1253,6 +1264,23 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
                 $"Sandbox {key} is still present {TerminatedPollTimeout.TotalSeconds}s after Terminate; " +
                 "it refuses to stop. Its state was left unchanged — try stopping it again.",
                 0);
+        }
+    }
+
+    /// <summary>
+    /// Releases the CMS container handle, which is what stops a container this
+    /// engine started: the platform shuts the container down and deletes the
+    /// compute system it created for it.
+    /// </summary>
+    private void ReleaseContainer(LiveSystem live, string key)
+    {
+        try
+        {
+            live.Handle.Dispose();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Releasing the container of {SandboxId} failed.", key);
         }
     }
 
@@ -1429,6 +1457,13 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         }
     }
 
+    /// <summary>
+    /// Not supported: a container is created from the platform's runtime
+    /// template, so its state cannot be captured into a checkpoint — and a
+    /// checkpoint could not be restored into a container either. The engine
+    /// reports this instead of producing an artefact that looks persistent but
+    /// is not.
+    /// </summary>
     public Task<SandboxCheckpoint> SaveCheckpointAsync(
         SandboxInstanceId id,
         string name,
@@ -1436,42 +1471,32 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         CancellationToken cancellationToken = default)
     {
         EnsureElevated();
-        return Task.FromResult(_checkpoints.Save(id.ToString(), name, type));
+        throw new SandboxNotSupportedException(
+            "Checkpoints are not supported for a Windows Sandbox container: the container runs the " +
+            "platform's runtime template and cannot be captured into a checkpoint that could be " +
+            "restored. Use the Windows Sandbox engine for checkpoints.");
     }
 
     public Task<IReadOnlyList<SandboxCheckpoint>> ListCheckpointsAsync(
         SandboxInstanceId id,
         CancellationToken cancellationToken = default)
-        => Task.FromResult(_checkpoints.List(id.ToString()));
+        => Task.FromResult<IReadOnlyList<SandboxCheckpoint>>(Array.Empty<SandboxCheckpoint>());
 
+    /// <summary>
+    /// Not supported: restoring a checkpoint creates a compute system directly
+    /// (a cold start), and a directly started guest resets during
+    /// specialization on this platform.
+    /// </summary>
     public Task<Guid> RestoreCheckpointAsync(
         SandboxInstanceId id,
         SandboxCheckpoint checkpoint,
         CancellationToken cancellationToken = default)
     {
         EnsureElevated();
-
-        var baseLayer = _layout.ResolveBaseLayerPath()
-            ?? throw new SandboxNotSupportedException("No usable base OS image layer was found.");
-
-        var storageDirectory = _layout.GetStorageDirectory(id.ToString());
-        var storage = _storage.Provision(storageDirectory);
-
-        var rdpAccessSids = ResolveRdpAccessSids();
-        var definition = new HcsSandboxDefinition
-        {
-            Id = id.ToString(),
-            BaseLayerPath = baseLayer,
-            StorageDiskPath = storage.DiskPath,
-            GuestStatePath = storage.GuestStatePath,
-            RdpNamedPipe = $@"\\.\pipe\{id}",
-            RdpAccessSids = rdpAccessSids,
-            AdditionalHvSocketServices = HcsSandboxConstants.PlatformAdditionalHvSocketServices(
-                rdpAccessSids.FirstOrDefault()),
-        };
-
-        var newId = _checkpoints.Restore(definition, checkpoint);
-        return Task.FromResult(Guid.Parse(newId));
+        throw new SandboxNotSupportedException(
+            "Restoring a checkpoint is not supported for a Windows Sandbox container: the container is " +
+            "created from the platform's runtime template, and the direct HCS start a restore would need " +
+            "resets the guest during specialization.");
     }
 
     private void EnsureElevated()
@@ -1480,29 +1505,6 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         {
             throw new SandboxNotSupportedException(ElevationMessage);
         }
-    }
-
-    /// <summary>
-    /// Creates the zero-byte guest crash dump placeholder HCS expects. The
-    /// "Microsoft Guest Crash Dump" device opens this file at Start and fails
-    /// with <c>0x80070002</c> when it is absent, so the file (and its directory)
-    /// must already exist. Returns the resolved path.
-    /// </summary>
-    private static string EnsureDumpPlaceholder(string storageDirectory, string id)
-    {
-        var dumpPath = Path.Combine(storageDirectory, $"{id}.dmp");
-        var directory = Path.GetDirectoryName(dumpPath);
-        if (!string.IsNullOrEmpty(directory))
-        {
-            Directory.CreateDirectory(directory);
-        }
-
-        if (!File.Exists(dumpPath))
-        {
-            using var _ = File.Create(dumpPath);
-        }
-
-        return dumpPath;
     }
 
     private void RememberSystem(string key, IDisposable handle, SandboxRuntimeInfo runtime, bool adopted = false)
@@ -1524,85 +1526,5 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         }
 
         _systems[key] = live;
-    }
-
-    private void GrantVmAccessQuietly(string id, string path)
-    {
-        try
-        {
-            _hcs.GrantVmAccess(id, path);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(ex, "Granting VM access to '{Path}' for {SandboxId} failed (continuing).", path, id);
-        }
-    }
-
-    /// <summary>
-    /// Grants the compute system access to a storage file that the sandbox
-    /// <b>must</b> be able to read. A failure is surfaced as a
-    /// <see cref="SandboxBackendException"/> naming the path: HCS runs the
-    /// sandbox under a different identity, so without the grant <c>Start</c>
-    /// fails opaquely with <c>0xC03A0016</c>; a genuine ACL problem should be
-    /// actionable. A path that does not exist (e.g. the base copy when a
-    /// standalone/blank disk was used) is skipped — there is nothing to grant.
-    /// </summary>
-    private void GrantDiskFileAccess(string id, string path)
-    {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-        {
-            return;
-        }
-
-        try
-        {
-            _hcs.GrantVmAccess(id, path);
-        }
-        catch (Exception ex)
-        {
-            throw new SandboxBackendException(
-                $"Failed to grant the sandbox compute system access to storage file '{path}'. " +
-                "HCS runs the sandbox under a different identity and needs explicit access " +
-                "to every backing file; without it Start fails with 0xC03A0016 " +
-                $"(\"the process lacks permission\"). {ex.Message}",
-                ex.HResult,
-                ex);
-        }
-    }
-
-    /// <summary>
-    /// Best-effort grant of every <i>other</i> file in the storage directory
-    /// (the crash-dump placeholder, and any file a future provisioner adds).
-    /// Enumerating the directory — rather than hard-coding file names — keeps
-    /// the sandbox startable when the storage layout grows; a failure is logged,
-    /// never thrown, because these files are optional to the disk access path.
-    /// </summary>
-    private void GrantRemainingStorageFilesQuietly(string id, StorageLayout storage)
-    {
-        IEnumerable<string> files;
-        try
-        {
-            files = Directory.EnumerateFiles(storage.Directory, "*", SearchOption.TopDirectoryOnly);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogDebug(
-                ex,
-                "Enumerating storage directory '{Directory}' for {SandboxId} failed (continuing).",
-                storage.Directory, id);
-            return;
-        }
-
-        foreach (var file in files)
-        {
-            if (string.Equals(file, storage.DiskPath, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(file, storage.BaseDiskPath, StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(file, storage.GuestStatePath, StringComparison.OrdinalIgnoreCase))
-            {
-                continue;
-            }
-
-            GrantVmAccessQuietly(id, file);
-        }
     }
 }

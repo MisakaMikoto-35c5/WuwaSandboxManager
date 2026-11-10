@@ -117,10 +117,11 @@ public sealed class ServiceBackedSandboxManager : ISandboxManager
             () => _inner.GetRuntimeAsync(id, cancellationToken),
             cancellationToken);
 
-    public Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken cancellationToken = default)
+    public Task<SandboxRuntimeInfo> PrepareConnectAsync(
+        Guid id, SandboxConnectionMode mode, CancellationToken cancellationToken = default)
         => RouteAsync(
-            () => _service.PrepareConnectAsync(id, cancellationToken),
-            () => _inner.PrepareConnectAsync(id, cancellationToken),
+            () => _service.PrepareConnectAsync(id, mode, cancellationToken),
+            () => _inner.PrepareConnectAsync(id, mode, cancellationToken),
             cancellationToken);
 
     // Sessions are presented by the caller's own process (the GUI spawns a

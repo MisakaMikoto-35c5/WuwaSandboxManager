@@ -29,15 +29,32 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
     private static readonly TimeSpan EnumerateDeadline = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan GetIpAddressesDeadline = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan ShutdownDeadline = TimeSpan.FromSeconds(5);
+    // The agent waits for the channel's first frame (90 s by default), so a cold
+    // desktop start needs minutes; status/stop are quick and must fail fast.
+    private static readonly TimeSpan StartDesktopDeadline = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan DesktopStatusDeadline = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan StopDesktopDeadline = TimeSpan.FromSeconds(30);
 
     private readonly NamedPipeWsmServiceChannelFactory _channelFactory;
     private readonly IStandaloneAgentStarter _starter;
+
+    /// <summary>
+    /// Creates the gRPC client every call goes through. Settable from tests so
+    /// a test can drive the client over a fake transport and inspect the
+    /// request it puts on the wire; in production the named-pipe channel is
+    /// always used.
+    /// </summary>
+    internal Func<ProtoService.WsmServiceClient>? ClientFactory { get; set; }
 
     public WsmServiceClient(NamedPipeWsmServiceChannelFactory channelFactory, IStandaloneAgentStarter starter)
     {
         _channelFactory = channelFactory;
         _starter = starter;
     }
+
+    /// <summary>The gRPC client a call goes through.</summary>
+    private ProtoService.WsmServiceClient CreateClient()
+        => ClientFactory?.Invoke() ?? new ProtoService.WsmServiceClient(_channelFactory.Channel);
 
     public async Task<IReadOnlyList<Guid>> EnumerateAsync(CancellationToken ct = default)
     {
@@ -88,9 +105,13 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
         return string.IsNullOrEmpty(reply.VmId) ? null : reply.ToSandboxRuntimeInfo();
     }
 
-    public async Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, CancellationToken ct = default)
+    public async Task<SandboxRuntimeInfo> PrepareConnectAsync(Guid id, SandboxConnectionMode mode, CancellationToken ct = default)
     {
-        var request = new SandboxIdRequest { SandboxId = id.ToProto() };
+        var request = new SandboxIdRequest
+        {
+            SandboxId = id.ToProto(),
+            ConnectionMode = mode.ToProto(),
+        };
 
         var reply = await InvokeAsync(
             (client, deadline, token) => client.PrepareConnectAsync(request, deadline: deadline, cancellationToken: token),
@@ -138,11 +159,52 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
         return reply.ToIpAddresses();
     }
 
+    public async Task<Wsm.Service.Contracts.ContainerDesktopStatus> StartDesktopAsync(
+        Guid id, string? provider = null, ContainerDesktopKind? kind = null, bool present = false, CancellationToken ct = default)
+    {
+        var request = new StartDesktopRequest
+        {
+            SandboxId = id.ToProto(),
+            Provider = provider ?? string.Empty,
+            Kind = kind is { } kindOverride ? (int)kindOverride : 0,
+            Present = present,
+        };
+
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.StartDesktopAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            StartDesktopDeadline).ConfigureAwait(false);
+
+        return reply.ToContainerDesktopStatus();
+    }
+
+    public async Task StopDesktopAsync(Guid id, CancellationToken ct = default)
+    {
+        var request = new SandboxIdRequest { SandboxId = id.ToProto() };
+
+        await InvokeAsync(
+            (client, deadline, token) => client.StopDesktopAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            StopDesktopDeadline).ConfigureAwait(false);
+    }
+
+    public async Task<Wsm.Service.Contracts.ContainerDesktopStatus> GetDesktopStatusAsync(Guid id, CancellationToken ct = default)
+    {
+        var request = new SandboxIdRequest { SandboxId = id.ToProto() };
+
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.GetDesktopStatusAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            DesktopStatusDeadline).ConfigureAwait(false);
+
+        return reply.ToContainerDesktopStatus();
+    }
+
     public async Task<bool> IsAvailableAsync(CancellationToken ct = default)
     {
         try
         {
-            var client = new ProtoService.WsmServiceClient(_channelFactory.Channel);
+            var client = CreateClient();
             var deadline = DateTime.UtcNow.Add(NamedPipeWsmServiceChannelFactory.ProbeTimeout);
             await client.EnumerateAsync(new Empty(), deadline: deadline, cancellationToken: ct)
                 .ResponseAsync.ConfigureAwait(false);
@@ -178,7 +240,7 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
     {
         try
         {
-            var client = new ProtoService.WsmServiceClient(_channelFactory.Channel);
+            var client = CreateClient();
             var deadline = DateTime.UtcNow.Add(ShutdownDeadline);
             await client.ShutdownAsync(new Empty(), deadline: deadline, cancellationToken: ct)
                 .ResponseAsync.ConfigureAwait(false);
@@ -196,7 +258,7 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
         TimeSpan? timeout = null,
         bool retryOnUnavailable = true)
     {
-        var client = new ProtoService.WsmServiceClient(_channelFactory.Channel);
+        var client = CreateClient();
 
         try
         {

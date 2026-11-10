@@ -121,6 +121,25 @@ public sealed class ContainerIsolationPolicyTests : IDisposable
         Assert.Equal("Container.Reason.UnknownImage", result.ReasonKey);
     }
 
+    [Fact]
+    public void A_manual_server_image_uses_kernel_build_and_folder_name_enrichment()
+    {
+        var image = Path.Combine(_root, "servercore-ltsc2022");
+        var system32 = Directory.CreateDirectory(Path.Combine(image, "Files", "Windows", "System32"));
+        Directory.CreateDirectory(Path.Combine(image, "Hives"));
+        File.Copy(
+            Path.Combine(Environment.SystemDirectory, "notepad.exe"),
+            Path.Combine(system32.FullName, "ntoskrnl.exe"));
+        var imageBuild = ContainerImageMetadata.TryReadBuildFromKernel(image)!.Value;
+
+        var result = Evaluate(hostBuild: imageBuild + 1, isWindows11Client: true, image: image);
+
+        Assert.True(result.IsSupported);
+        Assert.Equal("Container.Reason.SupportedServer", result.ReasonKey);
+        Assert.True(result.ImageIsServer);
+        Assert.True(ContainerImageMetadata.TryRead(image)!.IsServer);
+    }
+
     [Theory]
     [InlineData("mcr.microsoft.com/windows/servercore:ltsc2022", true)]
     [InlineData("mcr.microsoft.com/windows/nanoserver:ltsc2025", true)]
@@ -132,30 +151,151 @@ public sealed class ContainerIsolationPolicyTests : IDisposable
         Assert.Equal(expected, ContainerImageImporter.IsServerRepository(repository));
     }
 
+    [Theory]
+    [InlineData("metadata-only")]
+    [InlineData("missing-hives")]
+    [InlineData("malformed-metadata")]
+    public void An_incomplete_or_invalid_explicit_image_is_unknown(string fixture)
+    {
+        var image = Path.Combine(_root, fixture);
+        Directory.CreateDirectory(image);
+        if (fixture != "metadata-only")
+        {
+            Directory.CreateDirectory(Path.Combine(image, "Files", "Windows"));
+        }
+
+        if (fixture == "malformed-metadata")
+        {
+            File.WriteAllText(Path.Combine(image, ContainerImageMetadata.FileName), "not json");
+        }
+        else
+        {
+            new ContainerImageMetadata { Build = 20348, IsServer = true, SourceReference = "test" }.Write(image);
+        }
+
+        var result = Evaluate(hostBuild: 26300, isWindows11Client: true, image: image);
+
+        Assert.False(result.IsSupported);
+        Assert.Equal("Container.Reason.UnknownImage", result.ReasonKey);
+    }
+
+    [Fact]
+    public void A_compatible_imported_image_is_picked_when_nothing_is_configured()
+    {
+        var image = CreateImage(build: 20348, isServer: true);
+        var catalog = new StubCatalog([Candidate(image)]);
+
+        var result = Evaluate(hostBuild: 26300, isWindows11Client: true, image: null, images: catalog);
+
+        Assert.True(result.IsSupported);
+        Assert.Equal("Container.Reason.SupportedServer", result.ReasonKey);
+        Assert.Equal(image, result.ImagePath);
+    }
+
+    [Fact]
+    public void An_incompatible_imported_image_falls_through_to_the_sandbox_layer_probe()
+    {
+        var image = CreateImage(build: 26100, isServer: false);
+        var catalog = new StubCatalog([Candidate(image)]);
+
+        var result = Evaluate(hostBuild: 26300, isWindows11Client: true, image: null, images: catalog);
+
+        Assert.False(result.IsSupported);
+        Assert.Equal("Container.Reason.NoImage", result.ReasonKey);
+    }
+
+    [Fact]
+    public void A_configured_image_wins_over_imported_candidates()
+    {
+        var configured = CreateImage(build: 26300, isServer: false);
+        var imported = CreateImage(build: 20348, isServer: true);
+        var catalog = new StubCatalog([Candidate(imported)]);
+
+        var result = Evaluate(hostBuild: 26300, isWindows11Client: true, image: configured, images: catalog);
+
+        Assert.True(result.IsSupported);
+        Assert.Equal("Container.Reason.SupportedExact", result.ReasonKey);
+        Assert.Equal(configured, result.ImagePath);
+    }
+
+    [Fact]
+    public void A_recipe_image_wins_over_all_global_sources()
+    {
+        var configured = CreateImage(build: 26300, isServer: false);
+        var selected = CreateImage(build: 20348, isServer: true);
+
+        var result = Evaluate(
+            hostBuild: 26300,
+            isWindows11Client: true,
+            image: configured,
+            recipeImage: selected,
+            environmentImage: configured);
+
+        Assert.True(result.IsSupported);
+        Assert.Equal(selected, result.ImagePath);
+    }
+
+    [Fact]
+    public void The_environment_override_wins_over_the_configured_option()
+    {
+        var configured = CreateImage(build: 26300, isServer: false);
+        var selected = CreateImage(build: 20348, isServer: true);
+
+        var result = Evaluate(
+            hostBuild: 26300,
+            isWindows11Client: true,
+            image: configured,
+            environmentImage: selected);
+
+        Assert.True(result.IsSupported);
+        Assert.Equal(selected, result.ImagePath);
+    }
+
+    private static ContainerImageCandidate Candidate(string image)
+        => new(image, ContainerImageMetadata.TryRead(image)!);
+
     private string CreateImage(int build, bool isServer)
     {
         var path = Path.Combine(_root, $"img-{build}-{isServer}");
-        Directory.CreateDirectory(path);
+        Directory.CreateDirectory(Path.Combine(path, "Files", "Windows"));
+        Directory.CreateDirectory(Path.Combine(path, "Hives"));
         new ContainerImageMetadata { Build = build, IsServer = isServer, SourceReference = "test" }.Write(path);
         return path;
     }
 
-    private ContainerIsolationSupport Evaluate(int hostBuild, bool isWindows11Client, string? image)
+    private ContainerIsolationSupport Evaluate(
+        int hostBuild,
+        bool isWindows11Client,
+        string? image,
+        IContainerImageCatalog? images = null,
+        string? recipeImage = null,
+        string? environmentImage = null)
     {
-        Environment.SetEnvironmentVariable(WindowsContainerEngineOptions.ImageOverrideVariable, null);
+        Environment.SetEnvironmentVariable(WindowsContainerEngineOptions.ImageOverrideVariable, environmentImage);
         var options = Options.Create(new WindowsContainerEngineOptions { BaseImageLayerPath = image });
         var policy = new ContainerIsolationPolicy(
             options,
             new NullLayout(),
             new StubHost(hostBuild, isWindows11Client),
+            images ?? new EmptyCatalog(),
             NullLogger<ContainerIsolationPolicy>.Instance);
 
-        return policy.Evaluate();
+        return recipeImage is null ? policy.Evaluate() : policy.Evaluate(recipeImage);
     }
 
     private sealed class StubHost(int build, bool isWindows11Client) : IHostOsInfoProvider
     {
         public HostOsInfo Read() => new(build, isWindows11Client);
+    }
+
+    private sealed class EmptyCatalog : IContainerImageCatalog
+    {
+        public IReadOnlyList<ContainerImageCandidate> FindCandidates() => [];
+    }
+
+    private sealed class StubCatalog(IReadOnlyList<ContainerImageCandidate> candidates) : IContainerImageCatalog
+    {
+        public IReadOnlyList<ContainerImageCandidate> FindCandidates() => candidates;
     }
 
     private sealed class NullLayout : IHcsHostLayout

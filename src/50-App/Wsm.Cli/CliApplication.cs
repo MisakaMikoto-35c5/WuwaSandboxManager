@@ -7,9 +7,11 @@ using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Application;
 using Wsm.Connection.Session;
+using Wsm.Connection.ContainerDesktop;
 using Wsm.Engines.Abstractions;
 using Wsm.Host.Elevation;
 using Wsm.Hcs.Storage;
+using Wsm.Hcs.Layout;
 using Wsm.Host.Policy;
 using Wsm.Localization;
 using Wsm.Persistence;
@@ -35,6 +37,15 @@ public sealed class CliApplication
     private readonly IStringLocalizer<WindowsSandboxManagerResource> _localizer;
     private readonly IWsmServiceClient? _serviceClient;
     private readonly IContainerImageImporter? _imageImporter;
+    private readonly IContainerImageCustomizer? _imageCustomizer;
+    private readonly IWcowLayerService? _wcowLayers;
+    private readonly IHcsHostLayout? _hcsLayout;
+
+    /// <summary>
+    /// Container desktop channel (frames + input for a process-isolated
+    /// container). Optional so a host without the connection layer still runs.
+    /// </summary>
+    private readonly IContainerDesktopHost? _containerDesktop;
 
     /// <summary>
     /// The client-side RDP entry point. <c>connect</c> presents the session in
@@ -60,6 +71,10 @@ public sealed class CliApplication
         // not installed the CLI keeps using the in-process application layer.
         _serviceClient = provider.GetService<IWsmServiceClient>();
         _imageImporter = provider.GetService<IContainerImageImporter>();
+        _imageCustomizer = provider.GetService<IContainerImageCustomizer>();
+        _wcowLayers = provider.GetService<IWcowLayerService>();
+        _hcsLayout = provider.GetService<IHcsHostLayout>();
+        _containerDesktop = provider.GetService<IContainerDesktopHost>();
     }
 
     public async Task<int> RunAsync(string[] args)
@@ -126,7 +141,13 @@ public sealed class CliApplication
                     return await ServiceAsync(positional, options);
 
                 case "image":
-                    return await ImageAsync(positional);
+                    return await ImageAsync(positional, options);
+
+                case "desktop":
+                    return await DesktopAsync(positional, options);
+
+                case "desktop-view":
+                    return DesktopViewAsync(options);
 
                 case "multi":
                     return Multi(options);
@@ -681,6 +702,170 @@ public sealed class CliApplication
     /// path is used unchanged.
     /// </para>
     /// </summary>
+    /// <summary>
+    /// <c>wsm desktop [&lt;id&gt;] [--attach] [--stop] [--input "&lt;command&gt;"]
+    /// [--compute-system &lt;id&gt; --container-root &lt;path&gt;]</c> - the container
+    /// desktop channel.
+    /// <para>
+    /// <c>--attach</c> presents the desktop as a window in the <b>interactive
+    /// session</b>; without it the command only verifies that frames flow.
+    /// <c>--compute-system/--container-root</c> attach to a container this process
+    /// does not manage (tooling, or a container owned by the agent service).
+    /// </para>
+    /// </summary>
+    private async Task<int> DesktopAsync(List<string> positional, Dictionary<string, string?> options)
+    {
+        if (_containerDesktop is null)
+        {
+            Console.Error.WriteLine("The container desktop channel is not composed into this host.");
+            return 1;
+        }
+
+        if (options.ContainsKey("list-providers"))
+        {
+            Console.WriteLine($"Providers : {string.Join(", ", _containerDesktop.ProviderIds)}");
+            Console.WriteLine("A sandbox's recipe picks one: Desktop.Provider (explicit id) wins over Desktop.Kind,");
+            Console.WriteLine("and Desktop.Kind = None means the sandbox has no desktop at all.");
+            return 0;
+        }
+
+        var computeSystem = options.GetValueOrDefault("compute-system");
+        var containerRoot = options.GetValueOrDefault("container-root");
+        var byComputeSystem = !string.IsNullOrWhiteSpace(computeSystem) && !string.IsNullOrWhiteSpace(containerRoot);
+
+        var id = byComputeSystem ? Guid.Parse(computeSystem!) : RequireGuid(positional, 0);
+        var sandboxId = SandboxInstanceId.From(id);
+        var recipe = await DesktopRecipeAsync(id, byComputeSystem, options);
+
+        if (options.ContainsKey("stop"))
+        {
+            if (byComputeSystem)
+            {
+                await _containerDesktop.StopAsync(computeSystem!, containerRoot!);
+            }
+            else
+            {
+                await _containerDesktop.StopAsync(sandboxId);
+            }
+
+            Console.WriteLine($"Container desktop {sandboxId} stopped.");
+            return 0;
+        }
+
+        var session = byComputeSystem
+            ? await _containerDesktop.AttachAsync(computeSystem!, containerRoot!, recipe)
+            : await _containerDesktop.StartAsync(sandboxId, recipe);
+
+        Console.WriteLine($"Desktop  : {session.SandboxId}");
+        Console.WriteLine($"Provider : {session.ProviderId}");
+        Console.WriteLine($"Root     : {session.ContainerRoot}");
+        Console.WriteLine($"Frames   : {session.FramePath}");
+        Console.WriteLine($"Geometry : {session.Geometry.Width}x{session.Geometry.Height} @ {session.Geometry.Fps}fps");
+        if (session.Windows is { Count: > 0 } windows)
+        {
+            Console.WriteLine($"Windows  : {windows.Count}");
+            foreach (var window in windows.Take(10))
+            {
+                Console.WriteLine($"  - {window.Width}x{window.Height} @({window.X},{window.Y}) {window.Title}");
+            }
+        }
+
+        var input = options.GetValueOrDefault("input");
+        if (!string.IsNullOrWhiteSpace(input))
+        {
+            await _containerDesktop.SendInputAsync(sandboxId, input!);
+            Console.WriteLine($"Input    : sent '{input}'");
+        }
+
+        if (session.ViewerProcessId is { } viewer)
+        {
+            Console.WriteLine($"Viewer   : pid {viewer}");
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// The recipe a <c>desktop</c> invocation should use: the sandbox's own manifest,
+    /// with the command line able to override the parts that are per-invocation
+    /// (<c>--provider</c>, <c>--mode</c>, <c>--present</c>/<c>--no-present</c>).
+    /// <para>
+    /// This is the whole point of the manifest seam: which mechanism produces the
+    /// desktop is data (the recipe), not something callers hard-code.
+    /// </para>
+    /// </summary>
+    private async Task<SandboxRecipe> DesktopRecipeAsync(
+        Guid id, bool hasContainerTarget, Dictionary<string, string?> options)
+    {
+        var recipe = SandboxRecipe.Default;
+        if (!hasContainerTarget)
+        {
+            try
+            {
+                recipe = (await _manager.GetAsync(id)).Recipe;
+            }
+            catch (Exception)
+            {
+                // An id that this host does not manage (a container owned by someone
+                // else, or a raw compute system): fall back to the default plan and
+                // let the command line name what it wants.
+            }
+        }
+
+        var plan = recipe.Desktop;
+        if (options.GetValueOrDefault("provider") is { Length: > 0 } provider)
+        {
+            plan = plan with { Provider = provider };
+        }
+
+        if (options.GetValueOrDefault("mode") is { Length: > 0 } mode
+            && Enum.TryParse<ContainerDesktopKind>(mode, ignoreCase: true, out var kind))
+        {
+            plan = plan with { Kind = kind };
+        }
+
+        if (options.ContainsKey("no-present"))
+        {
+            plan = plan with { PresentToInteractiveSession = false };
+        }
+
+        if (options.ContainsKey("present") || options.ContainsKey("attach"))
+        {
+            plan = plan with { PresentToInteractiveSession = true };
+        }
+
+        return recipe with { Desktop = plan };
+    }
+
+    private int DesktopViewAsync(Dictionary<string, string?> options)
+    {
+        var frame = options.GetValueOrDefault("frame");
+        if (string.IsNullOrWhiteSpace(frame))
+        {
+            Console.Error.WriteLine("desktop-view requires --frame <path>.");
+            return 2;
+        }
+
+        var seconds = int.TryParse(options.GetValueOrDefault("seconds"), out var parsed) ? parsed : 0;
+        var prefix = options.GetValueOrDefault("input-prefix") ?? "input-";
+        var mode = options.GetValueOrDefault("mode") ?? "frame";
+        var offsetX = int.TryParse(options.GetValueOrDefault("offset-x"), out var ox) ? ox : 0;
+        var offsetY = int.TryParse(options.GetValueOrDefault("offset-y"), out var oy) ? oy : 0;
+
+        if (options.ContainsKey("print-table"))
+        {
+            // Reading the published buffer needs no elevation, so this is the cheap way to
+            // check a container's desktop channel from outside it.
+            return DesktopMirrorViewCommand.PrintTable(frame!, seconds);
+        }
+
+        // "windows" mirrors one host window per container window (doc section 18/19);
+        // anything else shows the whole desktop in a single window.
+        return string.Equals(mode, "windows", StringComparison.OrdinalIgnoreCase)
+            ? DesktopMirrorViewCommand.Run(frame!, seconds, prefix, offsetX, offsetY)
+            : DesktopViewCommand.Run(frame!, seconds, prefix);
+    }
+
     private async Task<int> ConnectAsync(List<string> positional, Dictionary<string, string?> options)
     {
         var id = RequireGuid(positional, 0);
@@ -700,12 +885,15 @@ public sealed class CliApplication
         try
         {
             // Server-side pre-connect: the agent reclaims orphaned guest
-            // sessions and returns the engine-backed live runtime. A not-running
-            // instance surfaces as the same SandboxDomainException the
-            // in-process path throws. The catch is narrowed to this call only,
-            // so a failure in the session launch below can never be misrouted
-            // into the in-process connect.
-            runtime = await service.PrepareConnectAsync(id);
+            // sessions and returns the engine-backed live runtime. The mode
+            // travels with it: the agent owns the guest and has to know whether
+            // the still-connected session must be replaced (a RemoteApp connect)
+            // or left alone (a full-desktop connect). A not-running instance
+            // surfaces as the same SandboxDomainException the in-process path
+            // throws. The catch is narrowed to this call only, so a failure in
+            // the session launch below can never be misrouted into the
+            // in-process connect.
+            runtime = await service.PrepareConnectAsync(id, mode);
         }
         catch (SandboxBackendException ex) when (!IsForced(options) && ex.HResult == WsmServiceStatus.ServerUnavailable)
         {
@@ -717,10 +905,11 @@ public sealed class CliApplication
 
         var engineKind = await ResolveEngineKindAsync(id);
 
-        // The service prepared the runtime but knows nothing about the mode: a
-        // RAIL connect must open the guest's RemoteApp surface first (see
-        // RemoteAppGuestPolicy), which the client can do through the service's
-        // in-guest command channel.
+        // The agent's prepare opens the guest's RemoteApp surface itself (it
+        // knows the mode now), but the client keeps applying the policy
+        // commands: they are idempotent, and an agent that does not know the
+        // mode yet (or a prepare that ran elsewhere) leaves the guest's
+        // surface closed.
         if (mode == SandboxConnectionMode.RemoteApp)
         {
             await EnsureGuestRemoteAppAllowedAsync(service, id);
@@ -772,18 +961,57 @@ public sealed class CliApplication
     }
 
     /// <summary>
-    /// Imports the base OS layer of a container image (default
-    /// <c>mcr.microsoft.com/windows/servercore:ltsc2022</c>) so the process
-    /// isolation engine can build containers from it. A Windows Server image is
-    /// exempt from HCS's host/image build-match rule on Windows 11, which the
-    /// Windows Sandbox client image is not.
+    /// <c>wsm image …</c>: imports the base OS layer of a container image so the
+    /// process isolation engine can build containers from it, and optionally
+    /// patches an imported image so its containers boot a console session. A
+    /// Windows Server image is exempt from HCS's host/image build-match rule on
+    /// Windows 11, which the Windows Sandbox client image is not.
     /// </summary>
-    private async Task<int> ImageAsync(List<string> positional)
+    private async Task<int> ImageAsync(List<string> positional, Dictionary<string, string?> options)
     {
-        if (positional.Count < 3 || !positional[0].Equals("import", StringComparison.OrdinalIgnoreCase))
+        var subcommand = positional.Count > 0 ? positional[0].ToLowerInvariant() : string.Empty;
+        return subcommand switch
         {
-            Console.Error.WriteLine("Usage: wsm image import <reference> <layerPath>");
-            Console.Error.WriteLine("  e.g. wsm image import mcr.microsoft.com/windows/servercore:ltsc2022 C:\\wsm-images\\servercore-ltsc2022");
+            "import" => await ImageImportAsync(positional, options),
+            "desktop" => ImageDesktop(positional),
+            "mirror" => ImageMirror(positional, options),
+            "session" => ImageSession(positional, options),
+            "release" => ImageRelease(positional),
+            _ => UnknownImageSubcommand(subcommand),
+        };
+    }
+
+    private static int UnknownImageSubcommand(string subcommand)
+    {
+        Console.Error.WriteLine($"Unknown 'wsm image' subcommand '{subcommand}'.");
+        Console.Error.WriteLine("Usage: wsm image import <reference> [layerPath] [--desktop]");
+        Console.Error.WriteLine("       wsm image desktop <layerPath>");
+        Console.Error.WriteLine("       wsm image mirror <layerPath>");
+        Console.Error.WriteLine("       wsm image session <layerPath> [--user <u>] [--password <p>] [--no-mirror]");
+        Console.Error.WriteLine("       wsm image release <layerPath>");
+        return 2;
+    }
+
+    private async Task<int> ImageImportAsync(List<string> positional, Dictionary<string, string?> options)
+    {
+        if (positional.Count < 2)
+        {
+            Console.Error.WriteLine("Usage: wsm image import <reference> [layerPath] [--desktop]");
+            Console.Error.WriteLine(
+                "  e.g. wsm image import mcr.microsoft.com/windows/servercore:ltsc2022 " +
+                @"C:\wsm-images\servercore-ltsc2022 --desktop");
+            Console.Error.WriteLine(
+                "  layerPath defaults to " +
+                @"%LOCALAPPDATA%\WindowsSandboxManager\images\<reference-slug>.");
+            Console.Error.WriteLine("  Suggested images:");
+            if (_imageImporter is not null)
+            {
+                foreach (var image in _imageImporter.ImageCatalog)
+                {
+                    Console.Error.WriteLine($"    {image.Reference,-48} {image.DisplayName} (~{image.ApproxSizeGB:0.#} GB)");
+                }
+            }
+
             return 2;
         }
 
@@ -794,15 +1022,233 @@ public sealed class CliApplication
         }
 
         var reference = positional[1];
-        var layerPath = positional[2];
+        var layerPath = positional.Count >= 3
+            ? positional[2]
+            : ContainerImagePaths.GetDefaultLayerPath(reference);
         Console.WriteLine($"Importing the base layer of {reference} into {layerPath} ...");
 
-        var result = await _imageImporter.ImportBaseLayerAsync(reference, layerPath);
+        var lastStage = ContainerImageImportStage.Done;
+        var progress = new Progress<ContainerImageImportProgress>(report =>
+        {
+            if (report.StageKind == ContainerImageImportStage.Downloading && report.Fraction is { } fraction)
+            {
+                Console.Write($"\r{report.Message} ... {fraction * 100:F0}%   ");
+            }
+            else if (report.StageKind != lastStage)
+            {
+                Console.WriteLine(report.StageKind == ContainerImageImportStage.Downloading
+                    ? report.Message
+                    : $"{Environment.NewLine}{report.Message}");
+            }
+
+            lastStage = report.StageKind;
+        });
+
+        string result;
+        try
+        {
+            result = await _imageImporter.ImportBaseLayerAsync(reference, layerPath, progress);
+        }
+        catch (OperationCanceledException)
+        {
+            Console.WriteLine();
+            Console.Error.WriteLine("Import cancelled; the partial download was removed.");
+            return 1;
+        }
+
         Console.WriteLine($"Imported base layer: {result}");
+
+        // The flag must be trailing: ParseOptions/Positional let a '--flag' swallow
+        // the next non-'--' argument as its value.
+        if (IsEnabled(options, "desktop") && PrepareDesktopSession(result) != 0)
+        {
+            return 1;
+        }
+
         Console.WriteLine("Point the engine at it with the WSM_CONTAINER_BASE_IMAGE environment variable");
         Console.WriteLine("(or WindowsContainer:BaseImageLayerPath), then create a 'container' sandbox.");
         return 0;
     }
+
+    /// <summary>
+    /// <c>wsm image desktop &lt;layerPath&gt;</c>: patches an already-imported image
+    /// layer so containers built from it boot an interactive console session
+    /// (<c>smss</c> then creates the console session, so <c>winlogon</c> and
+    /// <c>LogonUI</c> start). This is <b>not</b> sufficient for a remote desktop:
+    /// RDP stays unavailable inside a process-isolated container.
+    /// </summary>
+    private int ImageDesktop(List<string> positional)
+    {
+        if (positional.Count < 2)
+        {
+            Console.Error.WriteLine("Usage: wsm image desktop <layerPath>");
+            return 2;
+        }
+
+        return PrepareDesktopSession(positional[1]);
+    }
+
+    /// <summary>Patches one image layer for a console session; 0 on success.</summary>
+    private int PrepareDesktopSession(string layerPath)
+    {
+        if (_imageCustomizer is null)
+        {
+            Console.Error.WriteLine("The image customizer is not available in this build.");
+            return 1;
+        }
+
+        ReleaseImageLocks(layerPath);
+        var prep = _imageCustomizer.EnableInteractiveSession(layerPath);
+        Console.WriteLine($"Patched hive : {prep.HiveFile}");
+        Console.WriteLine($"Control sets : {string.Join(", ", prep.ControlSets)}");
+        Console.WriteLine("Containers from this image now boot an interactive console session");
+        Console.WriteLine("(winlogon and LogonUI start; the image may still have no shell binary).");
+        Console.WriteLine("This does NOT enable RDP: termsrv refuses a listener inside a container.");
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>wsm image mirror &lt;layerPath&gt;</c>: installs the <b>window-mirror</b>
+    /// payload into an image layer - the logon hook (<c>Winlogon\Userinit</c>) and the
+    /// read side that runs inside the container's own session. Containers built from
+    /// the image then publish per-window frames that the host mirrors as real windows
+    /// (sandbox recipe: <c>Desktop.Provider = window-mirror</c>).
+    /// </summary>
+    private int ImageMirror(List<string> positional, Dictionary<string, string?> options)
+    {
+        if (positional.Count < 2)
+        {
+            Console.Error.WriteLine(
+                "Usage: wsm image mirror <layerPath> [--shell <program>] [--logon-user <user>] " +
+                "[--logon-password <password>]");
+            return 2;
+        }
+
+        if (_imageCustomizer is null)
+        {
+            Console.Error.WriteLine("The image customizer is not available in this build.");
+            return 1;
+        }
+
+        ReleaseImageLocks(positional[1]);
+        var prep = _imageCustomizer.EnableWindowMirror(
+            positional[1],
+            new ContainerImageDesktopOptions(
+                Shell: options.GetValueOrDefault("shell"),
+                AutoLogonUser: options.GetValueOrDefault("logon-user"),
+                AutoLogonPassword: options.GetValueOrDefault("logon-password")));
+        Console.WriteLine($"Patched hive : {prep.HiveFile}");
+        Console.WriteLine($"Userinit     : {prep.UserinitBefore}  ->  {prep.UserinitAfter}");
+        Console.WriteLine($"Payload      : {string.Join(", ", prep.PayloadFiles)}");
+        if (prep.Shell is { Length: > 0 } shell)
+        {
+            Console.WriteLine($"Shell        : {shell}");
+        }
+
+        if (prep.AutoLogonUser is { Length: > 0 } user)
+        {
+            Console.WriteLine($"Auto logon   : {user}");
+        }
+        Console.WriteLine("Containers from this image now start the window-mirror read side inside their");
+        Console.WriteLine("own session at logon. Restart any container that is already running, then use");
+        Console.WriteLine("Desktop.Provider = 'window-mirror' in the sandbox recipe.");
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>wsm image session &lt;layerPath&gt;</c>: the one-command desktop unlock - the
+    /// console-session patch, auto-logon with a known password, and the persistent
+    /// <c>wsm-shell.cmd</c> as <c>Winlogon\Shell</c> (which runs the read side in a
+    /// restart loop). The engine sets the same password at container start, so the two
+    /// sides of the auto-logon agree.
+    /// </summary>
+    private int ImageSession(List<string> positional, Dictionary<string, string?> options)
+    {
+        if (positional.Count < 2)
+        {
+            Console.Error.WriteLine("Usage: wsm image session <layerPath> [--user <u>] [--password <p>] [--no-mirror]");
+            return 2;
+        }
+
+        if (_imageCustomizer is null)
+        {
+            Console.Error.WriteLine("The image customizer is not available in this build.");
+            return 1;
+        }
+
+        ReleaseImageLocks(positional[1]);
+        var prep = _imageCustomizer.EnableDesktopSession(
+            positional[1],
+            new DesktopSessionOptions(
+                UserName: options.GetValueOrDefault("user") ?? ContainerDesktopSessionDefaults.DefaultUserName,
+                Password: options.GetValueOrDefault("password") ?? ContainerDesktopSessionDefaults.DefaultPassword,
+                InstallWindowMirrorReadSide: !options.ContainsKey("no-mirror")));
+        Console.WriteLine($"Patched hive : {prep.HiveFile}");
+        Console.WriteLine($"Control sets : {string.Join(", ", prep.Session.ControlSets)}");
+        Console.WriteLine($"Shell        : {prep.Shell}");
+        Console.WriteLine($"Auto logon   : {prep.UserName} (password {(string.IsNullOrEmpty(options.GetValueOrDefault("password")) ? "<default>" : "<given>")})");
+        Console.WriteLine($"Payload      : {string.Join(", ", prep.PayloadFiles)}");
+        Console.WriteLine("Containers from this image now boot a console session, log on automatically and");
+        Console.WriteLine("run the read side as their shell. The engine sets the same password at start;");
+        Console.WriteLine("restart any container that is already running.");
+        return 0;
+    }
+
+    /// <summary>
+    /// <c>wsm image release &lt;layerPath&gt;</c>: unmounts the image layer and every stale
+    /// sandbox scratch layer, which is what keeps the image's hive files locked
+    /// (<c>ERROR_SHARING_VIOLATION</c> on <c>RegLoadKey</c>) after containers that used the
+    /// image were stopped. Layers in use by a running container refuse and stay untouched.
+    /// </summary>
+    private int ImageRelease(List<string> positional)
+    {
+        if (positional.Count < 2)
+        {
+            Console.Error.WriteLine("Usage: wsm image release <layerPath>");
+            return 2;
+        }
+
+        if (_wcowLayers is null)
+        {
+            Console.Error.WriteLine("The WCOW layer service is not available in this build.");
+            return 1;
+        }
+
+        foreach (var line in WcowLayerRelease.ReleaseImageLocks(
+                     _wcowLayers, positional[1], _hcsLayout?.SandboxDataFolder))
+        {
+            Console.WriteLine(line);
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// Best-effort release of the stale layer mounts that lock an image's hives before the
+    /// patch commands touch them; silent when the layer service is not composed in.
+    /// </summary>
+    private void ReleaseImageLocks(string layerPath)
+    {
+        if (_wcowLayers is null)
+        {
+            return;
+        }
+
+        var lines = WcowLayerRelease.ReleaseImageLocks(_wcowLayers, layerPath, _hcsLayout?.SandboxDataFolder);
+        var released = lines.Count(line => line.EndsWith(": ok", StringComparison.Ordinal));
+        if (released > 0)
+        {
+            Console.WriteLine($"Released {released} stale layer mount(s) that held the image's hives open.");
+        }
+    }
+
+    /// <summary>True for a bare flag (<c>--name</c>) or an explicit truthy value.</summary>
+    private static bool IsEnabled(Dictionary<string, string?> options, string name)
+        => options.TryGetValue(name, out var value)
+           && (value is null
+               || value.Equals("1", StringComparison.OrdinalIgnoreCase)
+               || value.Equals("true", StringComparison.OrdinalIgnoreCase)
+               || value.Equals("yes", StringComparison.OrdinalIgnoreCase));
 
     private async Task<int> ServiceAsync(List<string> positional, Dictionary<string, string?> options)
     {
@@ -1261,7 +1707,33 @@ public sealed class CliApplication
               image import <ref> <path>       Import the base OS layer of a Windows
                                               container image for the process-isolation
                                               engine (e.g. mcr.microsoft.com/windows/
-                                              servercore:ltsc2022)
+                                              servercore:ltsc2022). Add a trailing
+                                              --desktop to also patch it for a console
+                                              session
+              image desktop <path>            Patch an imported image so its containers
+                                              boot an interactive console session
+                                              (winlogon / LogonUI). Does NOT enable
+                                              RDP: termsrv refuses a listener inside a
+                                              process-isolated container
+              image mirror <path>             Install the window-mirror payload into an
+                                              image: the logon hook plus the read side
+                                              that runs inside the container's session
+                                              (--shell / --logon-user / --logon-password)
+              image session <path>            The one-command desktop unlock: console
+                                              session + auto-logon (known password) +
+                                              the persistent wsm shell that runs the
+                                              read side (--user / --password / --no-mirror)
+              image release <path>            Unmount the image layer and stale sandbox
+                                              scratch layers so the image's registry
+                                              hives can be patched again
+              desktop <id>                    Start the container desktop channel the
+                                              sandbox recipe asks for (Desktop.Kind or
+                                              Desktop.Provider) and present it.
+                                              Options: --provider, --mode, --present /
+                                              --no-present, --input, --list-providers
+              desktop-view                    Show a published buffer: --frame <path>
+                                              --mode frame|windows [--seconds N]
+                                              [--offset-x N --offset-y N]
               multi [--enable|--disable]      Inspect/change the multi-instance policy
               elevate                         Relaunch elevated (needed for HCS)
 

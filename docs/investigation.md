@@ -138,7 +138,8 @@ service SandboxCore {
 - **TCP**：`GetIpAddress` 拿到 guest IP，走经典 3389（需 `<Networking>`）。
 - **RAIL / RemoteApp**：`config.RailModeEnabled == true` 时设置 `RemoteProgram3.RemoteProgramMode = true`，以「独立窗口」呈现应用——这正是 WDAG 当年「远程应用」体验的机制（`HvsiRdpClient`）。
   - 现实现（`Wsm.Connection.RailClient`，默认）为 **WDAG 式独立客户端**：独立客户端进程经 RDPBASE
-    承载 `mstscax`，登录后 `ServerStartProgram` 显式启动程序；**远程应用窗口是自由浮动的顶层窗口**
+    承载 `mstscax`，预连接请求 `RemoteApplicationProgram` 与会话壳 `rdpinit.exe`（固定契约）；
+    **远程应用窗口是自由浮动的顶层窗口**
     （可拖动、层叠、最小化），宿主只是"启动中"状态框（应用显示后以 `SetWindowRgn` 空区域隐藏），
     RAIL 事件驱动状态。官方客户端取证与实测见 [08 连接](investigation/08-connection-rdp-hvsi.md) §10。
   - 备选（`Wsm.Connection.RemoteApp`）：生成 `.rdp`（`remoteapplicationmode:i:1`、

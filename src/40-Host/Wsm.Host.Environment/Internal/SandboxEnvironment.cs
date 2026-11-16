@@ -49,16 +49,16 @@ internal sealed class SandboxEnvironment : ISandboxEnvironment, ISingletonDepend
     {
         get
         {
-            var sid = WindowsIdentity.GetCurrent().User;
-            if (sid is null)
+            var identity = WindowsIdentity.GetCurrent();
+            if (identity.User is null || identity.Owner is null)
             {
                 return null;
             }
 
-            var hash = MD5.HashData(Encoding.UTF8.GetBytes(sid.ToString()));
-            var sessionId = new Guid(hash).ToString();
-            // Matches GrpcServer.PipeName => Path.Combine("wsandbox", UserSessionId)
-            return Path.Combine("wsandbox", sessionId);
+            var sessionId = HashOf(identity.User);
+            var ownerId = HashOf(identity.Owner);
+            // Matches GrpcServer.PipeName => Path.Combine("wsandbox", UserSessionId + "-" + HashOf(Owner))
+            return Path.Combine("wsandbox", $"{sessionId}-{ownerId}");
         }
     }
 
@@ -124,6 +124,9 @@ internal sealed class SandboxEnvironment : ISandboxEnvironment, ISingletonDepend
 
         return PipeExists(pipePath);
     }
+
+    private static string HashOf(SecurityIdentifier sid) =>
+        new Guid(MD5.HashData(Encoding.UTF8.GetBytes(sid.ToString()))).ToString();
 
     private static bool PipeExists(string pipePath)
     {

@@ -50,4 +50,6 @@ public sealed record RailClientSessionRequest
     public string Password { get; init; } = string.Empty;
 
     public SandboxRedirections Redirections { get; init; } = SandboxRedirections.Default;
+
+    public Func<CancellationToken, Task>? StartRemoteAppShell { get; init; }
 }

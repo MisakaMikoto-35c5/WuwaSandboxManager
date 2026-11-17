@@ -43,6 +43,7 @@ internal sealed class RailClientForm : Form
     private readonly RailClientSessionRequest _request;
     private readonly IRdpBaseConnectorFactory _connectorFactory;
     private readonly ILogger _logger;
+    private readonly Func<CancellationToken, Task>? _startRemoteAppShell;
     private readonly CancellationTokenSource _closeCts = new();
     private readonly System.Windows.Forms.Timer _remoteWindowTimer = new()
     {
@@ -59,11 +60,13 @@ internal sealed class RailClientForm : Form
     public RailClientForm(
         RailClientSessionRequest request,
         IRdpBaseConnectorFactory connectorFactory,
-        ILogger logger)
+        ILogger logger,
+        Func<CancellationToken, Task>? startRemoteAppShell = null)
     {
         _request = request;
         _connectorFactory = connectorFactory;
         _logger = logger;
+        _startRemoteAppShell = startRemoteAppShell ?? request.StartRemoteAppShell;
 
         Text = string.IsNullOrWhiteSpace(request.WindowTitle) ? "Windows Sandbox" : request.WindowTitle;
         FormBorderStyle = FormBorderStyle.None;
@@ -210,23 +213,26 @@ internal sealed class RailClientForm : Form
             SetExtended(extended, "AllowSasSequenceTransmission", false);
             SetExtended(extended, "DisableAutoReconnectComponent", true);
 
-            // The RemoteApp (RAIL) bootstrap, mirroring what a published-application
-            // .rdp asks for (remoteapptool's field set):
-            //   * RemoteProgramMode      <-> remoteapplicationmode:i:1
-            //   * RemoteApplicationProgram  <-> remoteapplicationprogram:s:<path>
-            //   * StartProgram=rdpinit.exe  <-> alternate shell:s:rdpinit.exe
-            // The guest session's shell becomes rdpinit.exe (the "RemoteApp Logon
-            // Application"), which serves the RAIL channel and launches the program
-            // the client requests with the remoteapplicationprogram. Without the
-            // rdpinit shell the guest runs a normal desktop session and the RAIL
-            // exec order has no server-side listener.
+            // RemoteApp mode is negotiated by the client. The guest's rdpinit
+            // shell is started after logon, once an interactive session exists.
             ApplyRemoteAppSettings(client, _request, _logger);
             ApplyCredentialPolicy(client, Handle);
 
-            client.OnLoginComplete += (_, _) =>
+            client.OnLoginComplete += async (_, _) =>
             {
                 _logger.LogInformation("RemoteApp logon completed for {Endpoint} ({Program}).", EndpointLabel, _request.Program);
                 ConnectionEventLog.Write("LogonComplete", $"{EndpointLabel} (RAIL {_request.Program})");
+                try
+                {
+                    await StartRemoteApplicationAsync(
+                        new AxRailRemoteAppSettings(client), _request, _startRemoteAppShell, _closeCts.Token);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Unable to start the RemoteApp program through the RAIL channel.");
+                    Failure = ex;
+                    Close();
+                }
             };
             client.OnRemoteProgramResult += (_, args) =>
             {
@@ -370,14 +376,7 @@ internal sealed class RailClientForm : Form
         settings.MarkRdpSettingsSecure = true;
     }
 
-    /// <summary>
-    /// Applies the RemoteApp (RAIL) bootstrap to the session control.
-    /// <para>
-    /// The RAIL contract is fixed: the guest session serves the
-    /// <c>rdpinit.exe</c> session shell and starts the program the request
-    /// names. No environment variable changes it.
-    /// </para>
-    /// </summary>
+    /// <summary>Applies the RemoteApp (RAIL) bootstrap to the session control.</summary>
     internal static void ApplyRemoteAppSettings(
         AxMsRdpClient10NotSafeForScripting client,
         RailClientSessionRequest request,
@@ -386,32 +385,32 @@ internal sealed class RailClientForm : Form
         ApplyRemoteAppSettings(new AxRailRemoteAppSettings(client), request, logger);
     }
 
-    /// <summary>
-    /// Applies the RemoteApp (RAIL) bootstrap to the session control.
-    /// <para>
-    /// The RAIL contract is fixed: the guest session serves the
-    /// <c>rdpinit.exe</c> session shell and starts the program the request
-    /// names. No environment variable changes it.
-    /// </para>
-    /// </summary>
+    /// <summary>Applies the RemoteApp (RAIL) bootstrap to the session control.</summary>
     internal static void ApplyRemoteAppSettings(
         IRdpRemoteAppSettings settings,
         RailClientSessionRequest request,
         ILogger logger)
     {
-        // The RAIL configuration is required: a session that cannot name the
-        // program or the session shell silently becomes a desktop session, and
-        // the RAIL exec order has no server-side listener. A refused write
-        // therefore aborts the session instead of being logged and ignored.
         RdpRemoteAppBootstrap.Apply(
             settings,
             request.Program,
             request.ProgramArguments,
             request.ApplicationName);
+        settings.StartProgram = string.Empty;
+    }
 
-        logger.LogInformation(
-            "RemoteApp session shell: {Shell}.",
-            RdpRemoteAppBootstrap.RemoteAppSessionShell);
+    internal static async Task StartRemoteApplicationAsync(
+        IRdpRemoteAppSettings settings,
+        RailClientSessionRequest request,
+        Func<CancellationToken, Task>? startRemoteAppShell,
+        CancellationToken cancellationToken)
+    {
+        if (startRemoteAppShell is not null)
+        {
+            await startRemoteAppShell(cancellationToken).ConfigureAwait(true);
+        }
+
+        settings.ServerStartProgram(request.Program, request.ProgramArguments ?? string.Empty);
     }
 
     /// <summary>

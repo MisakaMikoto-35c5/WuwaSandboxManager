@@ -10,6 +10,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\00-Core\Wsm.Domain\Wsm.Domain.csproj" />
     <ProjectReference Include="..\..\40-Host\Wsm.Host.Environment\Wsm.Host.Environment.csproj" />
+    <ProjectReference Include="..\..\10-Hcs\Wsm.Hcs.Interop\Wsm.Hcs.Interop.csproj" />
     <ProjectReference Include="..\Wsm.Connection.RdpBase\Wsm.Connection.RdpBase.csproj" />
     <ProjectReference Include="..\Wsm.Connection.RdpHost.Wpf\Wsm.Connection.RdpHost.Wpf.csproj" />
     <ProjectReference Include="..\Wsm.Connection.RdpHost.WinUi\Wsm.Connection.RdpHost.WinUi.csproj" />

@@ -330,6 +330,10 @@ public sealed class RdpClientControlRemoteAppTests
             }
         }
 
+        public void ServerStartProgram(string program, string arguments)
+        {
+        }
+
         private void Refuse(string setting)
         {
             if (string.Equals(_failOn, setting, StringComparison.Ordinal))

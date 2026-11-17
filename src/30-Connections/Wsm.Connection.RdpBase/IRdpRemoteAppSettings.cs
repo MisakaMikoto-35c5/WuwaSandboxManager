@@ -12,10 +12,9 @@ namespace Wsm.Connection.RdpBase;
 /// observe exactly which values were handed to the control.
 /// </para>
 /// <para>
-/// Every member is required configuration: a RemoteApp session without the
-/// program and the <c>rdpinit.exe</c> session shell runs a plain desktop
-/// session, and the RAIL exec order has no server-side listener. A failed
-/// write is therefore fatal for the session and must surface, not be swallowed.
+/// Settings are written before the connection. Once the interactive session is
+/// ready, <see cref="ServerStartProgram"/> launches the application through the
+/// RAIL channel.
 /// </para>
 /// </summary>
 public interface IRdpRemoteAppSettings
@@ -32,6 +31,9 @@ public interface IRdpRemoteAppSettings
     /// <summary>The command line of <see cref="RemoteApplicationProgram"/>.</summary>
     string RemoteApplicationArgs { set; }
 
-    /// <summary>The session shell the guest is asked to serve.</summary>
+    /// <summary>The optional alternate-shell value; the RAIL client clears it.</summary>
     string StartProgram { set; }
+
+    /// <summary>Starts a program through the RDP RemoteApp channel.</summary>
+    void ServerStartProgram(string program, string arguments);
 }

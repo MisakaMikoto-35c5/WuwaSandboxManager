@@ -19,17 +19,11 @@ namespace Wsm.Tests.Connection;
 /// <c>mstscax</c> control before it connects.
 /// <para>
 /// The RAIL program and its arguments are write-only properties of the COM
-/// control, so they cannot be read back from it. The tests therefore observe
-/// the writes through the same sink the production code writes to: a
-/// recording sink proves <em>which</em> program and arguments the session
-/// asks the guest for, and the real control proves the session shell and the
-/// RAIL mode reached the COM object.
+/// control, so the recording sink proves what the session asks for while the
+/// real control proves RAIL mode is enabled and no alternate shell is requested.
 /// </para>
 /// <para>
-/// The RAIL contract is fixed: the session asks for the <c>rdpinit.exe</c>
-/// session shell (the "alternate shell" of a published-application
-/// <c>.rdp</c>) and the program that comes from the session request. The
-/// former experiment switches (<c>WSM_RAIL_APP</c> / <c>WSM_RAIL_SHELL</c>)
+/// The former experiment switches (<c>WSM_RAIL_APP</c> / <c>WSM_RAIL_SHELL</c>)
 /// are gone: no environment variable may change the RAIL configuration any
 /// more.
 /// </para>
@@ -37,14 +31,6 @@ namespace Wsm.Tests.Connection;
 [Collection("mstscax ActiveX host")]
 public sealed class RailClientFormRemoteAppTests
 {
-    /// <summary>
-    /// The session shell a RemoteApp connection requests: the
-    /// <c>alternate shell:s:rdpinit.exe</c> of a published-application
-    /// <c>.rdp</c>, i.e. the guest's "RemoteApp Logon Application" that serves
-    /// the RAIL channel and launches the requested program.
-    /// </summary>
-    private const string RemoteAppSessionShell = "rdpinit.exe";
-
     private const string Program = @"C:\Windows\System32\notepad.exe";
     private const string ProgramArguments = "--rail-session";
 
@@ -57,7 +43,7 @@ public sealed class RailClientFormRemoteAppTests
     private static readonly TimeSpan StaTimeout = TimeSpan.FromSeconds(60);
 
     [Fact]
-    public void The_rail_session_asks_for_the_requested_program_and_the_rdpinit_session_shell()
+    public void The_rail_session_asks_for_the_requested_program_without_an_alternate_shell()
     {
         WithoutEnvironment("WSM_RAIL_APP", () =>
         WithoutEnvironment("WSM_RAIL_SHELL", () =>
@@ -70,7 +56,7 @@ public sealed class RailClientFormRemoteAppTests
             Assert.True(settings.RemoteProgramMode);
             Assert.Equal(Program, settings.RemoteApplicationProgram);
             Assert.Equal(ProgramArguments, settings.RemoteApplicationArgs);
-            Assert.Equal(RemoteAppSessionShell, settings.StartProgram);
+            Assert.Equal(string.Empty, settings.StartProgram);
             Assert.Equal(request.Program, settings.RemoteApplicationProgram);
             Assert.Equal(request.ProgramArguments, settings.RemoteApplicationArgs);
         }));
@@ -103,7 +89,7 @@ public sealed class RailClientFormRemoteAppTests
             Assert.True(settings.RemoteProgramMode);
             Assert.Equal(Program, settings.RemoteApplicationProgram);
             Assert.Equal(ProgramArguments, settings.RemoteApplicationArgs);
-            Assert.Equal(RemoteAppSessionShell, settings.StartProgram);
+            Assert.Equal(string.Empty, settings.StartProgram);
         }));
     }
 
@@ -147,29 +133,20 @@ public sealed class RailClientFormRemoteAppTests
         });
     }
 
-    /// <summary>
-    /// The session shell and the RAIL mode are the two settings the COM
-    /// control can be read back on; they have to reach the real control, so a
-    /// session that asks for <c>rdpinit.exe</c> really asks the guest for it.
-    /// </summary>
+    /// <summary>The real control enables RAIL mode and clears the alternate shell.</summary>
     [Fact]
-    public void The_rail_session_writes_the_session_shell_and_the_rail_mode_into_the_control()
+    public void The_rail_session_clears_the_alternate_shell_and_enables_rail_mode()
     {
         WithHostedClient(client =>
         {
             RailClientForm.ApplyRemoteAppSettings(client, Request(), NullLogger.Instance);
 
             Assert.True(client.RemoteProgram3.RemoteProgramMode);
-            Assert.Equal(RemoteAppSessionShell, client.SecuredSettings3.StartProgram);
+            Assert.Equal(string.Empty, client.SecuredSettings3.StartProgram);
         });
     }
 
-    /// <summary>
-    /// The session shell is required configuration: without it the guest runs a
-    /// plain desktop session and the RAIL exec order has no server-side
-    /// listener. A control that refuses it must abort the session, not degrade
-    /// it into a desktop session.
-    /// </summary>
+    /// <summary>A refused setting write must abort the session rather than be ignored.</summary>
     [Fact]
     public void The_rail_session_fails_loudly_when_the_session_shell_cannot_be_written()
     {
@@ -213,6 +190,26 @@ public sealed class RailClientFormRemoteAppTests
             () => RailClientForm.ApplyRemoteAppSettings(settings, request, NullLogger.Instance));
     }
 
+    [Fact]
+    public async Task The_rail_session_starts_rdpinit_before_starting_the_program()
+    {
+        var settings = new RecordingRemoteAppSettings();
+
+        await RailClientForm.StartRemoteApplicationAsync(
+            settings,
+            Request(),
+            _ =>
+            {
+                settings.Events.Add("rdpinit");
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        Assert.Equal(new[] { "rdpinit", "ServerStartProgram" }, settings.Events);
+        Assert.Equal(Program, settings.StartedProgram);
+        Assert.Equal(ProgramArguments, settings.StartedProgramArguments);
+    }
+
     /// <summary>The session request the rail client is given.</summary>
     private static RailClientSessionRequest Request() => new()
     {
@@ -245,6 +242,12 @@ public sealed class RailClientFormRemoteAppTests
         public string? RemoteApplicationArgs { get; private set; }
 
         public string? StartProgram { get; private set; }
+
+        public List<string> Events { get; } = new();
+
+        public string? StartedProgram { get; private set; }
+
+        public string? StartedProgramArguments { get; private set; }
 
         bool IRdpRemoteAppSettings.RemoteProgramMode
         {
@@ -289,6 +292,13 @@ public sealed class RailClientFormRemoteAppTests
                 Refuse("StartProgram");
                 StartProgram = value;
             }
+        }
+
+        public void ServerStartProgram(string program, string arguments)
+        {
+            Events.Add("ServerStartProgram");
+            StartedProgram = program;
+            StartedProgramArguments = arguments;
         }
 
         private void Refuse(string setting)

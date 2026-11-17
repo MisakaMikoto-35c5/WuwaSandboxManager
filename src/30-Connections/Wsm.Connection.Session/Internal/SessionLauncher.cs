@@ -3,6 +3,7 @@ using Volo.Abp.DependencyInjection;
 using Wsm.Connection.RailClient;
 using Wsm.Connection.RdpHost;
 using Wsm.Domain.ValueObjects;
+using Wsm.Hcs.Interop;
 
 namespace Wsm.Connection.Session.Internal;
 
@@ -36,15 +37,18 @@ internal sealed class SessionLauncher : ISessionLauncher, ISingletonDependency
     private readonly IRdpSessionHost _rdpHost;
     private readonly IRailClientSessionHost _railClientHost;
     private readonly ILogger<SessionLauncher> _logger;
+    private readonly IHcsClient? _hcsClient;
 
     public SessionLauncher(
         IRdpSessionHost rdpHost,
         IRailClientSessionHost railClientHost,
-        ILogger<SessionLauncher> logger)
+        ILogger<SessionLauncher> logger,
+        IHcsClient? hcsClient = null)
     {
         _rdpHost = rdpHost;
         _railClientHost = railClientHost;
         _logger = logger;
+        _hcsClient = hcsClient;
     }
 
     public Task LaunchAsync(
@@ -108,6 +112,9 @@ internal sealed class SessionLauncher : ISessionLauncher, ISingletonDependency
                 UserName = runtime.UserName,
                 Password = runtime.Password,
                 Redirections = runtime.Redirections,
+                StartRemoteAppShell = _hcsClient is null || runtime.VmId == Guid.Empty
+                    ? null
+                    : cancellation => HcsRemoteAppShell.StartAsync(_hcsClient, runtime.VmId, cancellation),
             },
             cancellationToken);
     }

@@ -45,4 +45,7 @@ internal sealed class AxRdpRemoteAppSettings : IRdpRemoteAppSettings
     {
         set => _client.SecuredSettings3.StartProgram = value;
     }
+
+    public void ServerStartProgram(string program, string arguments) =>
+        _client.RemoteProgram3.ServerStartProgram(program, string.Empty, string.Empty, false, arguments, false);
 }

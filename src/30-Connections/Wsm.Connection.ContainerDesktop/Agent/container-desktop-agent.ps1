@@ -65,7 +65,8 @@ param(
     [int] $Width = 1024,
     [int] $Height = 768,
     [int] $Fps = 5,
-    [int] $Seconds = 900
+    [int] $Seconds = 900,
+    [switch] $StartExplorer
 )
 
 $ErrorActionPreference = 'Stop'
@@ -501,6 +502,10 @@ function Get-LiveViewerCount {
         }
     }
     return $live
+}
+
+if ($StartExplorer) {
+    & (Join-Path $AgentDirectory 'start-explorer.ps1') -AgentDirectory $AgentDirectory
 }
 
 Open-FrameSection $Width $Height

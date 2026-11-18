@@ -53,6 +53,7 @@ param(
     [int] $Seconds = 86400,
     [string] $TitleFilter = '',
     [string] $StartProgram = '',
+    [switch] $StartExplorer,
     [switch] $Detached,
     [switch] $AsShell
 )
@@ -89,6 +90,7 @@ if (-not $Detached -and -not $AsShell) {
     )
     if ($TitleFilter) { $parts += ('-TitleFilter "' + $TitleFilter + '"') }
     if ($StartProgram) { $parts += ('-StartProgram "' + $StartProgram + '"') }
+    if ($StartExplorer) { $parts += '-StartExplorer' }
     $commandLine = $parts -join ' '
     Log ('detaching: powershell.exe ' + $commandLine)
     try {
@@ -798,6 +800,11 @@ if ($bestCount -gt 0) {
 }
 
 # ---- shared mirror file ----
+if ($StartExplorer) {
+    & (Join-Path $AgentDirectory 'start-explorer.ps1') -AgentDirectory $AgentDirectory
+    Start-Sleep -Seconds 3
+}
+
 # Optionally start the program we are supposed to mirror: a child inherits this process's
 # window station and desktop, which is the only reliable way to land on the same desktop as
 # the GUI - inside a container, opening another window station is denied outright (measured:

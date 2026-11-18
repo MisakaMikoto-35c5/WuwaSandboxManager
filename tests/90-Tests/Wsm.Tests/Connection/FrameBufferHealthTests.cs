@@ -110,8 +110,13 @@ public sealed class FrameBufferHealthTests
             var launcher = File.ReadAllText(Path.Combine(agentDirectory, "agent-start.cmd"));
             Assert.Contains("session-run.ps1", launcher, StringComparison.Ordinal);
             Assert.Contains("-AutoSession", launcher, StringComparison.Ordinal);
+            Assert.DoesNotContain("-StartExplorer", launcher, StringComparison.Ordinal);
             Assert.Contains("-Visible", launcher, StringComparison.Ordinal);
+            Assert.Contains(@"winsta0\Default", launcher, StringComparison.Ordinal);
+            var agentRun = File.ReadAllText(Path.Combine(agentDirectory, "agent-run.cmd"));
+            Assert.Contains("-StartExplorer", agentRun, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(agentDirectory, "session-run.ps1")));
+            Assert.True(File.Exists(Path.Combine(agentDirectory, "start-explorer.ps1")));
             Assert.Equal(frame, session.FramePath);
             Assert.Equal(202, ReadWriterPid(frame));
         }

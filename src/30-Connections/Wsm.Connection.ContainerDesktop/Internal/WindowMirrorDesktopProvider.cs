@@ -312,6 +312,7 @@ internal sealed class WindowMirrorDesktopProvider
         Directory.CreateDirectory(directory);
         InstallPayload(directory, "wsm-desktop-read.ps1");
         InstallPayload(directory, "session-run.ps1");
+        InstallPayload(directory, "start-explorer.ps1");
 
         foreach (var stale in new[]
         {
@@ -334,7 +335,7 @@ internal sealed class WindowMirrorDesktopProvider
             "powershell.exe -NoProfile -ExecutionPolicy Bypass -File",
             ContainerDesktopPaths.ReadAgent,
             "-Detached",
-            "-StartProgram", "cmd.exe",
+            "-StartExplorer",
             "-AgentDirectory", container,
             "-MirrorFile", Options.MirrorFileName,
             "-InputPrefix", Options.InputFilePrefix,
@@ -348,7 +349,7 @@ internal sealed class WindowMirrorDesktopProvider
             "powershell.exe -NoProfile -ExecutionPolicy Bypass -File",
             @"C:\wsm\session-run.ps1",
             "-AutoSession",
-            @"-Desktop winsta0\Winlogon",
+            @"-Desktop winsta0\Default",
             "-CommandLine", "\"" + readSide + "\"");
 
         var exitCode = await engine

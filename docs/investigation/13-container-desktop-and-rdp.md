@@ -2030,3 +2030,27 @@ API 钩子抓取配置会增加破坏宿主 HCS 的风险，因此没有执行�
 - 容器内输入没有触碰宿主桌面：探针收到 `WM_LBUTTONDOWN` 和 `WM_KEYDOWN(A)`；窗口移动更新为 `(180,160)`，缩放更新为 `500×300`，关闭后进程退出。
 
 WinUI 的 Desktop 按钮选择 `frame-buffer`，Windows (RAIL) 按钮选择 `window-mirror`；查看器在客户端启动，不使用 RDP。相关服务映射、连接模式和 ViewModel 回归为 18/18。证据位于 `artifacts/process-isolate-20261118/product-entry/` 与 `historical-servercore/`。本轮没有 `0x80370106`，没有修改 HCS VM 引擎。
+
+
+---
+
+## 35. Explorer shell 启动链（2026-11-18）
+
+完整 Server 2022 镜像已有 `explorer.exe`、`sihost.exe`、`userinit.exe` 和 shell 组件，不需要从宿主复制二进制文件。实测补齐的启动顺序如下：
+
+1. 两种 Process Isolate 提供器仍通过 `session-run.ps1` 创建 Agent，但目标改为 `winsta0\Default`，让 Agent 从进程起点就使用该桌面。
+2. Agent 调用共享 `start-explorer.ps1`。脚本准备 profile/temp 目录，并只在同会话没有 Explorer 时继续。
+3. 使用镜像的 `DefaultUserName`/`DefaultPassword` 执行 `LogonUser`，以 `LOGON_WITH_PROFILE` 和 `CreateEnvironmentBlock` 创建真实用户上下文；密码不写入日志或传出容器。
+4. 先运行 `userinit.exe`，将容器 scratch 中的 `Winlogon\Shell` 设为 `explorer.exe`，再启动 Explorer。脚本切换输入桌面到 `Default`；`SetThreadDesktop` 的既有 `ERROR_BUSY (170)` 不影响当前桌面捕获，其他错误仍失败。
+5. 启动器检查 Explorer 是否持续存在，并记录早期退出码。Server Core 缺少 Explorer 时给出明确错误。
+
+直接以 SYSTEM 启动 Explorer 会退出；在 secure `Winlogon` 桌面使用普通用户令牌曾得到 `0xC0000142`。`CreateProcessWithTokenW` 也不能用于跨会话启动；SYSTEM 一次性计划任务中的 `CreateProcessAsUser` 仍被 silo 拒绝。这些路径未保留为产品实现。
+
+真实产品入口 `wsm desktop --no-present --local` 的验收结果：
+
+- `frame-buffer` 产生 1024×768 有效帧；Agent 日志确认输入桌面为 `Default`。
+- `window-mirror` 发布 5 个窗口，包含 Explorer 创建的窗口，读侧为 `WinSta0\Default`，逐窗口捕获有实际像素。
+- Explorer PID `34368` 在会话 90 中持续运行；第二次启动窗口镜像时复用同一 PID，没有重复创建。
+- 测试容器已停止，没有打开宿主查看器、截取宿主桌面或模拟宿主输入；未出现 `0x80370106`，未修改 `src/20-Engines/Wsm.Engine.Hcs/`。
+
+证据：`artifacts/process-isolate-20261118/explorer/` 与 `artifacts/process-isolate-20261118/explorer-probe/`。

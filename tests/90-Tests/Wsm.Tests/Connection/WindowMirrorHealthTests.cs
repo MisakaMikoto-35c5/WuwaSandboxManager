@@ -237,9 +237,11 @@ public sealed class WindowMirrorHealthTests
             Assert.Equal(1, engine.ExecuteCalls);
             Assert.Contains("session-run.ps1", engine.LastCommand, StringComparison.Ordinal);
             Assert.Contains("-AutoSession", engine.LastCommand, StringComparison.Ordinal);
-            Assert.Contains("-StartProgram cmd.exe", engine.LastCommand, StringComparison.Ordinal);
+            Assert.Contains("-StartExplorer", engine.LastCommand, StringComparison.Ordinal);
+            Assert.DoesNotContain("-StartProgram cmd.exe", engine.LastCommand, StringComparison.Ordinal);
+            Assert.Contains(@"-Desktop winsta0\Default -CommandLine", engine.LastCommand, StringComparison.Ordinal);
             Assert.Contains("-CommandLine \"powershell.exe", engine.LastCommand, StringComparison.Ordinal);
-            Assert.Contains(@"winsta0\Winlogon", engine.LastCommand, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(directory, "wsm", "start-explorer.ps1")));
             Assert.Equal(mirror, session.FramePath);
             Assert.Equal(202, ReadStatusWriterPid(mirror));
         }

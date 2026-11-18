@@ -43,7 +43,7 @@ public sealed class ContainerDesktopOptionsTests
         var options = new ContainerDesktopOptions();
 
         Assert.Equal(ContainerDesktopPaths.ShellCommand, options.Shell);
-        Assert.Equal(@"C:\wsm\wsm-shell.cmd", options.Shell);
+        Assert.Equal(@"cmd.exe /k C:\wsm\wsm-shell.cmd", options.Shell);
         Assert.Equal(ContainerDesktopSessionDefaults.DefaultUserName, options.UserName);
     }
 

@@ -28,11 +28,11 @@ public static class ContainerDesktopPaths
     public const string WrapCommand = @"C:\wsm\wsm-winlogon-wrap.cmd";
 
     /// <summary>
-    /// The persistent shell (<c>Winlogon\Shell</c>) that runs the read side in a restart
-    /// loop. A plain <c>cmd.exe</c> exits on EOF and tears the console session down with
-    /// it, so the shell must be something that never exits on its own.
+    /// The persistent shell (<c>Winlogon\Shell</c>) runs the read side in a restart
+    /// loop through <c>cmd.exe /k</c>, because winlogon cannot use a bare .cmd file as
+    /// its shell and a plain <c>cmd.exe</c> exits on EOF.
     /// </summary>
-    public const string ShellCommand = @"C:\wsm\wsm-shell.cmd";
+    public const string ShellCommand = @"cmd.exe /k C:\wsm\wsm-shell.cmd";
 
     /// <summary>The window-mirror read side.</summary>
     public const string ReadAgent = @"C:\wsm\wsm-desktop-read.ps1";

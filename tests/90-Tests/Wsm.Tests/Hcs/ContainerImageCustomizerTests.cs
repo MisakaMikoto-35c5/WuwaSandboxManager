@@ -237,11 +237,9 @@ public sealed class ContainerImageCustomizerTests : IDisposable
     }
 
     [Fact]
-    public void The_desktop_shell_is_the_persistent_payload_not_cmd()
+    public void The_desktop_shell_runs_the_persistent_payload_through_cmd()
     {
-        // A plain cmd.exe as Winlogon\Shell exits on EOF and tears the console session
-        // down with it (measured); the shell payload must be the restart-loop wrapper.
-        Assert.Equal(@"C:\wsm\wsm-shell.cmd", ContainerDesktopPaths.ShellCommand);
+        Assert.Equal(@"cmd.exe /k C:\wsm\wsm-shell.cmd", ContainerDesktopPaths.ShellCommand);
     }
 
     [Fact]
@@ -321,7 +319,7 @@ public sealed class ContainerImageCustomizerTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(_root, "Files", "wsm", "wsm-shell.cmd")));
         Assert.False(File.Exists(Path.Combine(_root, "Files", "wsm", "wsm-desktop-read.ps1")));
-        Assert.Equal(new[] { ContainerDesktopPaths.ShellCommand }, containerPaths);
+        Assert.Equal(new[] { @"C:\wsm\wsm-shell.cmd" }, containerPaths);
     }
 
     [Fact]
@@ -331,7 +329,7 @@ public sealed class ContainerImageCustomizerTests : IDisposable
 
         Assert.True(File.Exists(Path.Combine(_root, "Files", "wsm", "wsm-shell.cmd")));
         Assert.True(File.Exists(Path.Combine(_root, "Files", "wsm", "wsm-desktop-read.ps1")));
-        Assert.Contains(ContainerDesktopPaths.ShellCommand, containerPaths);
+        Assert.Contains(@"C:\wsm\wsm-shell.cmd", containerPaths);
     }
 
     [Fact]

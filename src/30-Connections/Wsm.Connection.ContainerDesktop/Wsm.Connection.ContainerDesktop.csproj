@@ -32,6 +32,7 @@
          one source of truth, embedded by both assemblies (Link keeps it that way). -->
     <EmbeddedResource Include="..\..\10-Hcs\Wsm.Hcs.Storage\Images\wsm-desktop-read.ps1" Link="Agent\wsm-desktop-read.ps1" />
     <EmbeddedResource Include="..\..\10-Hcs\Wsm.Hcs.Storage\Images\wsm-desktop-read.cmd" Link="Agent\wsm-desktop-read.cmd" />
+    <EmbeddedResource Include="..\..\..\tools\container-desktop-agent\session-run.ps1" Link="Agent\session-run.ps1" />
   </ItemGroup>
 
   <ItemGroup>

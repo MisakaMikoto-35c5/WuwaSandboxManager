@@ -22,6 +22,8 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
 {
     private const string AgentResourceName =
         "Wsm.Connection.ContainerDesktop.Agent.container-desktop-agent.ps1";
+    private const string SessionRunnerResourceName =
+        "Wsm.Connection.ContainerDesktop.Agent.session-run.ps1";
 
     private readonly ConcurrentDictionary<Guid, ContainerDesktopSession> _sessions = new();
     private readonly ISandboxEngineRegistry _registry;
@@ -302,6 +304,7 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
 
     private void ResetAgentDirectory(string directory)    {
         WriteAllText(Path.Combine(directory, Options.AgentFileName), ReadEmbeddedAgent());
+        WriteAllText(Path.Combine(directory, "session-run.ps1"), ReadEmbeddedResource(SessionRunnerResourceName));
 
         var containerDirectory = Options.AgentDirectory.TrimEnd('\\');
         var scriptPath = $"{containerDirectory}\\{Options.AgentFileName}";
@@ -321,13 +324,11 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
             string.Empty);
         WriteAllText(Path.Combine(directory, "agent-run.cmd"), run);
 
-        // ... and agent-start.cmd detaches it, so the command that starts the agent
-        // returns immediately (HCS waits for process exit otherwise). No nested
-        // quoting: `start` gets the working directory via /d and a bare file name.
         var start = string.Join(
             "\r\n",
             "@echo off",
-            $"start \"\" /d \"{containerDirectory}\" cmd.exe /c agent-run.cmd",
+            $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{containerDirectory}\\session-run.ps1\" "
+                + $"-AutoSession -Desktop \"winsta0\\Winlogon\" -Visible -CommandLine \"cmd.exe /c {runPath}\"",
             string.Empty);
         WriteAllText(Path.Combine(directory, Options.LauncherFileName), start);
 
@@ -457,11 +458,12 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
         return File.Exists(beside) ? beside : Environment.ProcessPath ?? "wsm.exe";
     }
 
-    private static string ReadEmbeddedAgent()
+    private static string ReadEmbeddedAgent() => ReadEmbeddedResource(AgentResourceName);
+
+    private static string ReadEmbeddedResource(string resourceName)
     {
-        using var stream = typeof(ContainerDesktopHost).Assembly.GetManifestResourceStream(AgentResourceName)
-            ?? throw new SandboxBackendException(
-                $"The embedded container desktop agent ('{AgentResourceName}') is missing.", 0);
+        using var stream = typeof(ContainerDesktopHost).Assembly.GetManifestResourceStream(resourceName)
+            ?? throw new SandboxBackendException($"The embedded container desktop payload ('{resourceName}') is missing.", 0);
         using var reader = new StreamReader(stream, Encoding.UTF8);
         return reader.ReadToEnd();
     }

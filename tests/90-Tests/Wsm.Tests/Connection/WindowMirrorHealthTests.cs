@@ -226,14 +226,20 @@ public sealed class WindowMirrorHealthTests
             var engine = new CallbackEngine(() =>
             {
                 WriteMirror(mirror, writerPid: 202, sequence: 1);
-                WriteStatus(mirror, 202, 1, "live");
-                writer = AdvanceWriter(mirror, 202, 1, "live", cancelled.Token);
+                WriteStatus(mirror, 202, 1, "unknown");
+                writer = AdvanceWriter(
+                    mirror, 202, 1, "live", cancelled.Token, initialDelay: TimeSpan.FromMilliseconds(700));
             });
             var provider = CreateProvider(engine);
 
             var session = await provider.StartAsync(Request(directory));
 
             Assert.Equal(1, engine.ExecuteCalls);
+            Assert.Contains("session-run.ps1", engine.LastCommand, StringComparison.Ordinal);
+            Assert.Contains("-AutoSession", engine.LastCommand, StringComparison.Ordinal);
+            Assert.Contains("-StartProgram cmd.exe", engine.LastCommand, StringComparison.Ordinal);
+            Assert.Contains("-CommandLine \"powershell.exe", engine.LastCommand, StringComparison.Ordinal);
+            Assert.Contains(@"winsta0\Winlogon", engine.LastCommand, StringComparison.Ordinal);
             Assert.Equal(mirror, session.FramePath);
             Assert.Equal(202, ReadStatusWriterPid(mirror));
         }
@@ -303,12 +309,23 @@ public sealed class WindowMirrorHealthTests
 
     private static Task AdvanceWriter(
         string mirror, int writerPid, long initialSequence, string health, CancellationToken cancellationToken,
-        int windowCount = 1)
+        int windowCount = 1, TimeSpan? initialDelay = null)
         => Task.Run(async () =>
         {
             var sequence = initialSequence;
             try
             {
+                if (initialDelay is { } delay)
+                {
+                    var deadline = DateTime.UtcNow + delay;
+                    while (DateTime.UtcNow < deadline)
+                    {
+                        await Task.Delay(40, cancellationToken);
+                        sequence++;
+                        WriteMirror(mirror, writerPid, sequence, windowCount);
+                        WriteStatus(mirror, writerPid, sequence, "unknown");
+                    }
+                }
                 while (true)
                 {
                     await Task.Delay(40, cancellationToken);
@@ -341,6 +358,8 @@ public sealed class WindowMirrorHealthTests
     {
         public int ExecuteCalls { get; private set; }
 
+        public string? LastCommand { get; private set; }
+
         public string Name => "loopback";
 
         public SandboxEngineKind Kind => SandboxEngineKind.WindowsContainer;
@@ -353,6 +372,7 @@ public sealed class WindowMirrorHealthTests
             SandboxInstanceId id, LogonCommand command, CancellationToken cancellationToken = default)
         {
             ExecuteCalls++;
+            LastCommand = command.Command;
             onExecute();
             return Task.FromResult(0);
         }

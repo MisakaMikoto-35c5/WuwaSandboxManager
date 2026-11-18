@@ -106,6 +106,12 @@ public sealed class FrameBufferHealthTests
             var session = await provider.StartAsync(Request(directory));
 
             Assert.Equal(1, engine.ExecuteCalls);
+            var agentDirectory = Path.Combine(directory, "wsm");
+            var launcher = File.ReadAllText(Path.Combine(agentDirectory, "agent-start.cmd"));
+            Assert.Contains("session-run.ps1", launcher, StringComparison.Ordinal);
+            Assert.Contains("-AutoSession", launcher, StringComparison.Ordinal);
+            Assert.Contains("-Visible", launcher, StringComparison.Ordinal);
+            Assert.True(File.Exists(Path.Combine(agentDirectory, "session-run.ps1")));
             Assert.Equal(frame, session.FramePath);
             Assert.Equal(202, ReadWriterPid(frame));
         }

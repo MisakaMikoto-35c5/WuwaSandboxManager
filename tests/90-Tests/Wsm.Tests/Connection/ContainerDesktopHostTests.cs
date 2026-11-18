@@ -134,6 +134,7 @@ public sealed class ContainerDesktopProviderTests
     [InlineData("Wsm.Connection.ContainerDesktop.Agent.container-desktop-agent.ps1")]
     [InlineData("Wsm.Connection.ContainerDesktop.Agent.wsm-desktop-read.ps1")]
     [InlineData("Wsm.Connection.ContainerDesktop.Agent.wsm-desktop-read.cmd")]
+    [InlineData("Wsm.Connection.ContainerDesktop.Agent.session-run.ps1")]
     public void The_host_can_materialise_the_read_side(string resourceName)
         => Assert.NotNull(
             typeof(Wsm.Connection.ContainerDesktop.IContainerDesktopProvider).Assembly

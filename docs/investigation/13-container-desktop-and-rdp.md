@@ -2011,3 +2011,22 @@ API 钩子抓取配置会增加破坏宿主 HCS 的风险，因此没有执行�
 2. 跳过当前窗口站重设后，`CopyFromScreen` 可能返回成功但整帧全黑。现在只要窗口表中有窗口，就测量窗口区域的实际像素；没有像素时继续进入逐窗口捕获，不再把 API 返回值当作有效画面。
 
 真实容器最终使用未强制关闭屏幕捕获的产品读侧，日志显示自动回退后 `shared-DIB + PrintWindow(PW_RENDERFULLCONTENT)` 达到 100% 有效像素；`mirror.shm.status` 为 `health=live`，宿主读取到窗口背景、边框和文字颜色。证据位于 `artifacts/process-isolate-20261118/historical-servercore/`。新增回归测试先失败再通过；本轮没有 `0x80370106`，没有修改 `src/20-Engines/Wsm.Engine.Hcs/`。
+
+
+---
+
+## 34. 两种产品桌面入口与容器内操作（2026-11-18）
+
+在像素修复之后，真实产品入口还暴露出三个独立问题并已修复：
+
+1. HCS 直接创建的 Agent 位于 `Service-0x0-…\Default`，以 ContainerAdministrator 身份无法打开 `WinSta0`。两个提供器现在都安装并调用 `session-run.ps1 -AutoSession`，借用同会话进程令牌进入 `winsta0\Winlogon`；完整桌面的 Agent 使用 `-Visible` 保留可捕获控制台。
+2. PowerShell `-File` 的参数绑定发生在脚本主体前。`-Session` 不再接收表达式，而使用启动器自带的 `-AutoSession`；内层读侧命令用双引号包围，避免内层 `-NoProfile` 被外层脚本当成自己的参数。
+3. 窗口镜像启动时先启动 `cmd.exe` 引导窗口，解除“没有窗口就不能附着、不能附着就无法启动 GUI”的死锁。启动等待允许推进中的 `health=unknown`，只把 no-pixels/error 当作确定性失败。
+
+真实 `wsm desktop --compute-system … --container-root … --no-present --local` 验证结果：
+
+- `window-mirror`：首次返回一个真实 cmd 窗口，产品 `launch` 命令随后启动 GUI 探针；共享页文件协议 v2 的窗口表同时包含二者，序列持续前进。
+- `frame-buffer`：首次返回 1024×768 有效帧，产品 `launch` 命令启动同一 GUI 探针。
+- 容器内输入没有触碰宿主桌面：探针收到 `WM_LBUTTONDOWN` 和 `WM_KEYDOWN(A)`；窗口移动更新为 `(180,160)`，缩放更新为 `500×300`，关闭后进程退出。
+
+WinUI 的 Desktop 按钮选择 `frame-buffer`，Windows (RAIL) 按钮选择 `window-mirror`；查看器在客户端启动，不使用 RDP。相关服务映射、连接模式和 ViewModel 回归为 18/18。证据位于 `artifacts/process-isolate-20261118/product-entry/` 与 `historical-servercore/`。本轮没有 `0x80370106`，没有修改 HCS VM 引擎。

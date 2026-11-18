@@ -14,18 +14,16 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// <b>Window mirror</b> container desktop provider (<c>window-mirror</c>) - the
 /// doc's section 18 design:
 /// <list type="number">
-///   <item>the container's <c>winlogon</c> is wrapped (an <b>image-level</b> change,
-///   see <c>IContainerImageCustomizer.EnableWindowMirror</c>), so our read side
-///   starts <i>inside the container's own interactive session</i> - no HCS process
-///   creation, no cross-silo injection, neither of which is possible (measured);</item>
+///   <item>the read side runs <i>inside the container's own interactive session</i>,
+///   either through the image logon hook or through <c>session-run.ps1</c>;</item>
 ///   <item>that read side publishes one shared mirror file: the desktop frame
 ///   <b>plus a table of top-level windows</b> (rect, title, sequence) and only writes
 ///   the regions that changed;</item>
 ///   <item>the host shows one <b>real host window per container window</b>, so the
 ///   user's own DWM composes them and they behave like native windows.</item>
 /// </list>
-/// This provider only <b>adopts</b> (or waits for) that read side: it cannot start it,
-/// because it is started by the container's own logon.
+/// This provider adopts an existing read side, or materialises it and uses
+/// <c>session-run.ps1</c> to enter the container session when no writer is running.
 /// </summary>
 internal sealed class WindowMirrorDesktopProvider
     : IContainerDesktopProvider, IContainerDesktopRootStop, ISingletonDependency
@@ -266,7 +264,7 @@ internal sealed class WindowMirrorDesktopProvider
                 return readiness.Header!.Value;
             }
 
-            EnsureRestartIsSafe(readiness.State);
+            ThrowIfCaptureFailed(readiness.State);
             await Task.Delay(500, cancellationToken).ConfigureAwait(false);
         }
 
@@ -313,6 +311,7 @@ internal sealed class WindowMirrorDesktopProvider
 
         Directory.CreateDirectory(directory);
         InstallPayload(directory, "wsm-desktop-read.ps1");
+        InstallPayload(directory, "session-run.ps1");
 
         foreach (var stale in new[]
         {
@@ -329,14 +328,13 @@ internal sealed class WindowMirrorDesktopProvider
             ShmModeNegotiation.IsCurrentProcessElevated(), _launcher.CanLaunchIntoInteractiveSession);
         ShmModeNegotiation.WriteModeFile(directory, mode);
 
-        // The read side detaches itself (see its -Detached switch), so HCS does not have to
-        // wait for it - and no cmd/`start` sits in between, which would keep the launcher
-        // alive for the child's lifetime and park HCS process creation for its timeout.
         var container = ContainerDesktopPaths.ContainerAgentDirectory;
-        var command = string.Join(
+        var readSide = string.Join(
             ' ',
             "powershell.exe -NoProfile -ExecutionPolicy Bypass -File",
             ContainerDesktopPaths.ReadAgent,
+            "-Detached",
+            "-StartProgram", "cmd.exe",
             "-AgentDirectory", container,
             "-MirrorFile", Options.MirrorFileName,
             "-InputPrefix", Options.InputFilePrefix,
@@ -345,6 +343,13 @@ internal sealed class WindowMirrorDesktopProvider
             "-Height", Options.Height.ToString(CultureInfo.InvariantCulture),
             "-Fps", Options.Fps.ToString(CultureInfo.InvariantCulture),
             "-Seconds", Options.AgentLifetimeSeconds.ToString(CultureInfo.InvariantCulture));
+        var command = string.Join(
+            ' ',
+            "powershell.exe -NoProfile -ExecutionPolicy Bypass -File",
+            @"C:\wsm\session-run.ps1",
+            "-AutoSession",
+            @"-Desktop winsta0\Winlogon",
+            "-CommandLine", "\"" + readSide + "\"");
 
         var exitCode = await engine
             .ExecuteAsync(request.SandboxId, new LogonCommand(command), cancellationToken)

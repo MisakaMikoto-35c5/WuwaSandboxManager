@@ -365,6 +365,7 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
         while (DateTime.UtcNow < deadline)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            ThrowIfInputDesktopUnavailable(directory);
             if (ContainerDesktopFrame.TryReadHeader(framePath) is { } header
                 && await IsAdvancingAsync(framePath, header, cancellationToken).ConfigureAwait(false))
             {
@@ -380,6 +381,24 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
         throw new SandboxBackendException(
             $"The container desktop agent did not produce advancing frames within {Options.FrameTimeoutSeconds}s "
             + $"({Path.Combine(directory, "agent.out")}).", 0);
+    }
+
+    private static void ThrowIfInputDesktopUnavailable(string directory)
+    {
+        var logPath = Path.Combine(directory, "agent.log");
+        try
+        {
+            if (File.Exists(logPath)
+                && File.ReadAllText(logPath).Contains("OpenInputDesktop failed", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new SandboxBackendException(
+                    "The container desktop agent cannot open the session's input desktop. HCS exec uses a service " +
+                    $"session without a capturable desktop; see '{logPath}'.", 0);
+            }
+        }
+        catch (IOException)
+        {
+        }
     }
 
     private static async Task<bool> IsAdvancingAsync(

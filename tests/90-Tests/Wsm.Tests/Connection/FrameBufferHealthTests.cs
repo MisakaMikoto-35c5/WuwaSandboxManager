@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Wsm.Connection.ContainerDesktop;
 using Wsm.Connection.ContainerDesktop.Internal;
+using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
 using Xunit;
@@ -111,6 +112,33 @@ public sealed class FrameBufferHealthTests
         finally
         {
             await StopWriter(cancelled, writer);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Start_reports_a_definitive_input_desktop_failure()
+    {
+        var directory = NewDirectory();
+        try
+        {
+            var engine = new CallbackEngine(() =>
+            {
+                var agent = Path.Combine(directory, "wsm");
+                Directory.CreateDirectory(agent);
+                File.WriteAllText(
+                    Path.Combine(agent, "agent.log"),
+                    "input desktop: OpenInputDesktop failed: 1\ncapture failed: The handle is invalid");
+            });
+            var provider = CreateProvider(engine);
+
+            var exception = await Assert.ThrowsAsync<SandboxBackendException>(
+                () => provider.StartAsync(Request(directory)));
+
+            Assert.Contains("input desktop", exception.Message, StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
             Directory.Delete(directory, recursive: true);
         }
     }

@@ -21,7 +21,7 @@ namespace Wsm.Tests.Engines;
 public sealed class WindowsContainerEngineLifecycleTests
 {
     [Fact]
-    public async Task Recipe_interactive_session_derives_the_image_password_and_restarts_once()
+    public async Task Recipe_interactive_session_derives_the_image_password_without_restarting()
     {
         using var fixture = new EngineFixture(new ContainerDesktopOptions());
         var expected = ContainerDesktopSessionDefaults.GetPassword(fixture.LayerPath);
@@ -40,8 +40,8 @@ public sealed class WindowsContainerEngineLifecycleTests
         Assert.True(
             fixture.Process.Commands.Exists(command => command == expectedRegistryCommand),
             "The same derived password must be written for auto-logon.");
-        Assert.Equal(2, fixture.Hcs.CreateCalls);
-        Assert.Equal(2, fixture.Hcs.StartCalls);
+        Assert.Equal(1, fixture.Hcs.CreateCalls);
+        Assert.Equal(1, fixture.Hcs.StartCalls);
         Assert.True(File.Exists(fixture.MarkerPath));
     }
 
@@ -58,51 +58,23 @@ public sealed class WindowsContainerEngineLifecycleTests
         Assert.False(File.Exists(fixture.KeyPath));
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Second_boot_failure_clears_the_marker_and_allows_a_full_retry(bool failStart)
+    [Fact]
+    public async Task Desktop_initialization_failure_clears_the_marker_and_allows_a_full_retry()
     {
         using var fixture = new EngineFixture(
             new ContainerDesktopOptions { Password = "test-only-desktop-password" });
-        if (failStart)
-        {
-            fixture.Hcs.FailStartAt = 2;
-        }
-        else
-        {
-            fixture.Hcs.FailCreateAt = 2;
-        }
+        fixture.Process.ExitCodeFor = command => command.Contains("/v Shell ") ? 23 : null;
 
-        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Engine.StartAsync(fixture.Request));
+        await Assert.ThrowsAsync<SandboxBackendException>(() => fixture.Engine.StartAsync(fixture.Request));
         var markerWasWritten = File.Exists(fixture.MarkerPath);
-        fixture.Hcs.FailCreateAt = null;
-        fixture.Hcs.FailStartAt = null;
+        fixture.Process.ExitCodeFor = null;
 
         await fixture.Engine.StartAsync(fixture.Request);
 
         Assert.False(markerWasWritten);
-        Assert.Equal(4, fixture.Hcs.CreateCalls);
-        Assert.Equal(failStart ? 4 : 3, fixture.Hcs.StartCalls);
+        Assert.Equal(2, fixture.Hcs.CreateCalls);
+        Assert.Equal(2, fixture.Hcs.StartCalls);
         Assert.True(File.Exists(fixture.MarkerPath));
-    }
-
-    [Fact]
-    public async Task Second_start_failure_releases_the_handle_scratch_and_network()
-    {
-        using var fixture = new EngineFixture(
-            new ContainerDesktopOptions { Password = "test-only-desktop-password" });
-        fixture.Hcs.FailStartAt = 2;
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Engine.StartAsync(fixture.Request));
-
-        Assert.Equal(2, fixture.Hcs.Handles.Count);
-        Assert.True(fixture.Hcs.Handles.All(handle => handle.Disposed));
-        Assert.True(fixture.Layers.Unprepared.Count >= 2);
-        Assert.True(fixture.Layers.Deactivated.Count >= 2);
-        Assert.Contains("endpoint", fixture.Network.DeletedEndpoints);
-        Assert.Contains("namespace", fixture.Network.DeletedNamespaces);
-        Assert.Null(await fixture.Engine.GetRuntimeAsync(fixture.Id));
     }
 
     [Fact]
@@ -150,11 +122,11 @@ public sealed class WindowsContainerEngineLifecycleTests
         var runtime = await fixture.Engine.StartAsync(fixture.Request);
 
         Assert.Equal(fixture.Id, runtime.SandboxId);
-        Assert.Equal(2, fixture.Hcs.StartCalls);
+        Assert.Equal(1, fixture.Hcs.StartCalls);
     }
 
     [Fact]
-    public async Task Marker_is_written_after_second_boot_and_its_initialization()
+    public async Task Marker_is_written_after_desktop_initialization()
     {
         using var fixture = new EngineFixture(
             new ContainerDesktopOptions { Password = "test-only-desktop-password" },
@@ -164,9 +136,9 @@ public sealed class WindowsContainerEngineLifecycleTests
 
         await fixture.Engine.StartAsync(fixture.Request);
 
-        Assert.Equal(2, fixture.Hcs.MarkerStates.Count);
+        Assert.Single(fixture.Hcs.MarkerStates);
         Assert.False(fixture.Hcs.MarkerStates[^1]);
-        Assert.False(fixture.Process.MarkerStates[^1]);
+        Assert.True(fixture.Process.MarkerStates[^1]);
         Assert.True(File.Exists(fixture.MarkerPath));
     }
 
@@ -221,7 +193,7 @@ public sealed class WindowsContainerEngineLifecycleTests
         var runtime = await fixture.Engine.StartAsync(fixture.Request);
 
         Assert.Equal(fixture.Id, runtime.SandboxId);
-        Assert.Equal(2, fixture.Hcs.StartCalls);
+        Assert.Equal(1, fixture.Hcs.StartCalls);
     }
 
     [Fact]
@@ -239,7 +211,7 @@ public sealed class WindowsContainerEngineLifecycleTests
         var runtime = await fixture.Engine.StartAsync(fixture.Request);
 
         Assert.Equal(fixture.Id, runtime.SandboxId);
-        Assert.Equal(2, fixture.Hcs.StartCalls);
+        Assert.Equal(1, fixture.Hcs.StartCalls);
     }
 
     private sealed class EngineFixture : IDisposable
@@ -365,6 +337,7 @@ public sealed class WindowsContainerEngineLifecycleTests
     private sealed class FakeHcsClient : IHcsClient
     {
         private bool _exists;
+        private string _id = "container";
 
         public int CreateCalls { get; private set; }
 
@@ -382,7 +355,7 @@ public sealed class WindowsContainerEngineLifecycleTests
 
         public IReadOnlyList<HcsComputeSystemInfo> List(string? query = null) =>
             _exists
-                ? [new HcsComputeSystemInfo { Id = "container", SystemType = "Container", State = "Running" }]
+                ? [new HcsComputeSystemInfo { Id = _id, SystemType = "Container", State = "Running" }]
                 : [];
 
         public HcsComputeSystemInfo? Get(string id) =>
@@ -391,9 +364,10 @@ public sealed class WindowsContainerEngineLifecycleTests
         public IDisposable Create(string id, string configuration)
         {
             CreateCalls++;
+            _id = id;
             if (FailCreateAt == CreateCalls)
             {
-                throw new InvalidOperationException("Second-boot create failure requested by the test.");
+                throw new InvalidOperationException("Start failure requested by the test.");
             }
 
             _exists = true;
@@ -410,7 +384,7 @@ public sealed class WindowsContainerEngineLifecycleTests
             MarkerStates.Add(MarkerExists?.Invoke() ?? false);
             if (FailStartAt == StartCalls)
             {
-                throw new InvalidOperationException("Second-boot start failure requested by the test.");
+                throw new InvalidOperationException("Start failure requested by the test.");
             }
         }
 

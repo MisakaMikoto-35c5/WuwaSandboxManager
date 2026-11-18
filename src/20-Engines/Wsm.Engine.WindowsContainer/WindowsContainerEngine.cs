@@ -289,15 +289,10 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSys
 
         RememberContainer(key, system!, runtime, scratchPath, baseLayers, namespaceId, endpointId, adopted: false);
 
-        // The image is stripped down; bring up the configured services. Best
-        // effort: a service that cannot start is logged, not fatal.
-        await EnsureContainerServicesAsync(id, _options.Value.RequiredServices, cancellationToken);
-
         var configureInteractiveSession = _options.Value.Desktop.ShouldConfigureFor(recipe.Desktop);
         if (configureInteractiveSession)
         {
             var marker = Path.Combine(mountPath, "wsm", ".desktop-password-armed");
-            IDisposable? pendingSecondBoot = null;
             try
             {
                 await ConfigureDesktopAsync(
@@ -306,69 +301,11 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSys
                     baseLayers[0],
                     configureInteractiveSession,
                     cancellationToken);
-
-                // The first boot of a scratch cannot complete auto-logon: winlogon makes
-                // its attempt seconds after smss starts, long before HCS exec can set the
-                // SAM password, fails once and flips AutoAdminLogon to 0 (measured). The
-                // password and every winlogon value live in the scratch layer, so a single
-                // extra boot over the same scratch logs on by itself. The marker keeps the
-                // restart to exactly one per scratch.
-                if (!File.Exists(marker))
-                {
-                    _logger.LogInformation(
-                        "Restarting container {SandboxId} once: the console session's auto-logon " +
-                        "needs the account password persisted in the scratch layer before winlogon " +
-                        "makes its attempt.",
-                        id);
-
-                    _containers.TryRemove(key, out var firstBoot);
-                    try
-                    {
-                        _logger.LogDebug("Requesting termination of the first boot for {SandboxId}.", id);
-                        _hcs.Terminate(key);
-                        _logger.LogDebug("Termination returned for {SandboxId}; closing its primary handle.", id);
-                    }
-                    finally
-                    {
-                        try
-                        {
-                            firstBoot?.Handle.Dispose();
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogDebug(ex, "Disposing the first-boot handle for container {SandboxId} failed.", key);
-                        }
-                    }
-
-                    await WaitForComputeSystemGoneAsync(id, key, cancellationToken);
-
-                    _logger.LogDebug("Creating the second boot for {SandboxId}.", id);
-                    pendingSecondBoot = _hcs.Create(key, json);
-                    _logger.LogDebug("Second-boot compute system created for {SandboxId}; starting it.", id);
-                    _hcs.Start(key);
-                    _logger.LogDebug("Second boot started for {SandboxId}.", id);
-                    RememberContainer(
-                        key, pendingSecondBoot, runtime, scratchPath, baseLayers, namespaceId, endpointId, adopted: false);
-                    pendingSecondBoot = null;
-                    await EnsureContainerServicesAsync(id, _options.Value.RequiredServices, cancellationToken);
-                    await File.WriteAllTextAsync(
-                        marker, DateTimeOffset.UtcNow.ToString("O"), cancellationToken);
-                }
+                await File.WriteAllTextAsync(
+                    marker, DateTimeOffset.UtcNow.ToString("O"), cancellationToken);
             }
             catch (Exception ex)
             {
-                if (pendingSecondBoot is not null)
-                {
-                    try
-                    {
-                        pendingSecondBoot.Dispose();
-                    }
-                    catch (Exception disposeError)
-                    {
-                        _logger.LogDebug(disposeError, "Disposing the second-boot handle for {SandboxId} failed.", key);
-                    }
-                }
-
                 if (_containers.TryRemove(key, out var failed))
                 {
                     try
@@ -387,7 +324,7 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSys
                 }
                 catch (Exception markerError)
                 {
-                    _logger.LogWarning(markerError, "Failed to clear the desktop restart marker for {SandboxId}.", key);
+                    _logger.LogWarning(markerError, "Failed to clear the desktop marker for {SandboxId}.", key);
                 }
 
                 await TeardownOnFailedStartAsync(key, scratchPath, namespaceId, endpointId, ex);
@@ -395,32 +332,10 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSys
             }
         }
 
+        // The image is stripped down; bring up the configured services. Best
+        // effort: a service that cannot start is logged, not fatal.
+        await EnsureContainerServicesAsync(id, _options.Value.RequiredServices, cancellationToken);
         return runtime;
-    }
-
-    /// <summary>
-    /// Polls HCS until the terminated compute system releases its id. A bounded
-    /// wait prevents a stopped registration from silently becoming a restart failure.
-    /// </summary>
-    private async Task WaitForComputeSystemGoneAsync(
-        SandboxInstanceId id, string key, CancellationToken cancellationToken)
-    {
-        const int maxAttempts = 60; // 60 x 500ms = 30s
-        for (var attempt = 1; ; attempt++)
-        {
-            if (_hcs.List().All(system => !string.Equals(system.Id, key, StringComparison.OrdinalIgnoreCase)))
-            {
-                return;
-            }
-
-            if (attempt >= maxAttempts)
-            {
-                throw new SandboxBackendException(
-                    $"Container {id} did not release its compute-system id within 30 seconds.", 0);
-            }
-
-            await Task.Delay(500, cancellationToken);
-        }
     }
 
     public async Task StopAsync(SandboxInstanceId id, CancellationToken cancellationToken = default)

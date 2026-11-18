@@ -346,6 +346,34 @@ public sealed class ContainerImageCustomizerTests : IDisposable
     }
 
     [Fact]
+    public void Window_mirror_does_not_reset_the_current_window_station()
+    {
+        var script = ReadWindowMirrorScript();
+
+        Assert.Contains(
+            "$stationName -ne $currentStation -and -not [WsmMirrorDesktops]::UseStation",
+            script,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Window_mirror_rejects_a_screen_capture_without_window_pixels()
+    {
+        var script = ReadWindowMirrorScript();
+
+        Assert.Contains("$captured = $screenHasInk", script, StringComparison.Ordinal);
+    }
+
+    private static string ReadWindowMirrorScript()
+    {
+        const string resource = "Wsm.Hcs.Storage.Images.wsm-desktop-read.ps1";
+        using var stream = typeof(ContainerImageCustomizer).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"Missing embedded payload '{resource}'.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    [Fact]
     public async Task Shell_exits_immediately_when_the_stop_file_already_exists()
     {
         var script = WriteShellScript();

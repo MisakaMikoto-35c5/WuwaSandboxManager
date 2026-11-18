@@ -748,6 +748,7 @@ public static class WsmMirrorDesktops {
 # per-desktop, so the read side has to BE on the desktop it captures.
 $attached = ''
 $bestCount = -1
+$currentStation = ([WsmMirrorDesktops]::Current() -split '\\')[0]
 $stations = [WsmMirrorDesktops]::Stations()
 Log ("window stations visible in this session: " + $stations.Count + " [" + ($stations -join ', ') + "]")
 foreach ($stationName in $stations) {
@@ -756,7 +757,7 @@ foreach ($stationName in $stations) {
         Log ("window station '$stationName': open failed (err " + [Runtime.InteropServices.Marshal]::GetLastWin32Error() + ")")
         continue
     }
-    if (-not [WsmMirrorDesktops]::UseStation($stationHandle)) {
+    if ($stationName -ne $currentStation -and -not [WsmMirrorDesktops]::UseStation($stationHandle)) {
         Log ("window station '$stationName': cannot attach (err " + [Runtime.InteropServices.Marshal]::GetLastWin32Error() + ")")
         continue
     }
@@ -786,7 +787,7 @@ if ($bestCount -gt 0) {
         if ($attached -notlike ($stationName + '\*')) { continue }
         $stationHandle = [WsmMirrorDesktops]::OpenStation($stationName)
         if ($stationHandle -eq [IntPtr]::Zero) { continue }
-        [void][WsmMirrorDesktops]::UseStation($stationHandle)
+        if ($stationName -ne $currentStation) { [void][WsmMirrorDesktops]::UseStation($stationHandle) }
         $desktopName = $attached.Substring($stationName.Length + 1)
         $desktopHandle = [WsmMirrorDesktops]::OpenDesk($desktopName)
         if ($desktopHandle -ne [IntPtr]::Zero) { [void][WsmMirrorDesktops]::UseDesktop($desktopHandle) }
@@ -1191,6 +1192,19 @@ while ((Get-Date) -lt $deadline) {
             } finally { $captureBitmap.UnlockBits($data) }
         } catch {
             if ($sequence -eq 1) { Log ('screen capture failed: ' + $_.Exception.Message) }
+        }
+        if ($captured -and $count -gt 0) {
+            $screenHasInk = $false
+            for ($i = 0; $i -lt $count; $i++) {
+                $w = $windows[$i]
+                $x = [Math]::Max(0, $w.X); $y = [Math]::Max(0, $w.Y)
+                $cw = [Math]::Min($Width, $w.X + $w.W) - $x; $ch = [Math]::Min($Height, $w.Y + $w.H) - $y
+                if ($cw -gt 0 -and $ch -gt 0 -and (Measure-Ink $x $y $cw $ch) -gt 0.0) {
+                    $screenHasInk = $true
+                    break
+                }
+            }
+            $captured = $screenHasInk
         }
         if (-not $captured -and $sequence -eq 1) { Log 'falling back to per-window capture' }
 

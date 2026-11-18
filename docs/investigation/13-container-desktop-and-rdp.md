@@ -1997,3 +1997,17 @@ API 钩子抓取配置会增加破坏宿主 HCS 的风险，因此没有执行�
 - 另发现读侧在发布 `.status` 时反复出现 `File.Replace: The path is not of a legal form`，需要单独修复健康状态写入；这也不是像素修复。
 
 本轮没有 `0x80370106`，没有修改 `src/20-Engines/Wsm.Engine.Hcs/`。所有原生注入文件和逐轮日志都在被忽略的 `artifacts/process-isolate-20261118/`，不是产品实现。
+
+
+---
+
+## 33. 会话内像素链路恢复（2026-11-18）
+
+使用同一 Server 2022 进程隔离会话、同一原生 GUI 窗口和同一 `session-run.ps1` 启动方式重新对照历史读侧。历史脚本最初因重复声明 `IsWindowVisible` 而在 `Add-Type` 阶段退出；仅修正这份探针后，历史 `PrintWindow(PW_RENDERFULLCONTENT)` 能直接绘制到共享文件映射的 DIB。
+
+当前读侧的黑屏由两个条件共同造成：
+
+1. 桌面枚举使用只有枚举/读取权限的句柄，对**当前** `WinSta0` 再调用 `SetProcessWindowStation`。此后 `CopyFromScreen` 报 `The handle is invalid`，所有逐窗口策略均为 0% 有效像素。当前窗口站现在不再重设；需要切换到其他窗口站时仍保留原逻辑。
+2. 跳过当前窗口站重设后，`CopyFromScreen` 可能返回成功但整帧全黑。现在只要窗口表中有窗口，就测量窗口区域的实际像素；没有像素时继续进入逐窗口捕获，不再把 API 返回值当作有效画面。
+
+真实容器最终使用未强制关闭屏幕捕获的产品读侧，日志显示自动回退后 `shared-DIB + PrintWindow(PW_RENDERFULLCONTENT)` 达到 100% 有效像素；`mirror.shm.status` 为 `health=live`，宿主读取到窗口背景、边框和文字颜色。证据位于 `artifacts/process-isolate-20261118/historical-servercore/`。新增回归测试先失败再通过；本轮没有 `0x80370106`，没有修改 `src/20-Engines/Wsm.Engine.Hcs/`。

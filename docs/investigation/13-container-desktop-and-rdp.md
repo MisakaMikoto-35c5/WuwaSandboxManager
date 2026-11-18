@@ -1985,3 +1985,15 @@ API 钩子抓取配置会增加破坏宿主 HCS 的风险，因此没有执行�
 - `ProfSvc`、`SessionEnv`、`TermService`、`UserManager` 均 Running/Automatic，Administrator profile 已创建。即使把 `Shell` 修正为 `cmd.exe /k C:\wsm\wsm-shell.cmd`，真实 30 秒样本仍为 `Conn`，没有 shell/Agent；150 秒样本为 `Down`，没有 LSM #21/#22。
 
 所以当前卡点精确地位于**认证/仲裁之后、userinit 之前**；不是密码、SID、服务未启动、虚拟显示器缺失或裸 `.cmd` shell 中任何单一因素。正在用与宿主版本一致的客户端层做进程隔离对照，以区分 Server 镜像登录链与共享宿主运行时条件。
+
+### 32.4 登录前注入与像素边界的实测定论
+
+本轮进一步测量了不依赖 `userinit` 的入口：
+
+- 客户端层对照没有进入 HCS 启动：复制层在 `CreateSandboxLayer` 返回 `0x80070003`，对其运行 `ProcessBaseImage` 又返回 `0x800700B7`。因此没有用 HCS VM 代替进程隔离，也没有把该对照记为桌面失败。
+- 在独立 `server-desktop-2022` 镜像里，IFEO `Debugger` 离线写入确实存在；但 PowerShell 与 CMD 两种 winlogon 包装器都没有生成日志，运行后来宾也看不到该值。没有形成有效启动路径，相关产品改动已全部撤回。
+- 原生探针最终成功向当前容器的 `LogonUI` 加载 DLL 并启动读侧。关键是使用**目标进程 kernel32 基址 + 容器 kernel32 的 LoadLibraryW RVA**，不能复用宿主函数地址。读侧以 SYSTEM 运行在 `WinSta0`，可以枚举 `LogonUI` 等窗口，并能执行 `launch regedit.exe`。
+- 但像素仍不可用：Winlogon 桌面下 `CopyFromScreen` 报 `The handle is invalid`，逐窗口捕获矩阵全部 0%。让新 Agent 进程直接落在 `WinSta0\Default` 后，结果仍相同。因而**注入解决了“会话内启动”，没有解决“读取画面”**，不能据此宣称桌面/RAIL 已可用。
+- 另发现读侧在发布 `.status` 时反复出现 `File.Replace: The path is not of a legal form`，需要单独修复健康状态写入；这也不是像素修复。
+
+本轮没有 `0x80370106`，没有修改 `src/20-Engines/Wsm.Engine.Hcs/`。所有原生注入文件和逐轮日志都在被忽略的 `artifacts/process-isolate-20261118/`，不是产品实现。

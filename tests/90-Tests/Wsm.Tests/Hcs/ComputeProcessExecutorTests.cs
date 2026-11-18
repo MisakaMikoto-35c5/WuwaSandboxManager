@@ -49,6 +49,13 @@ public sealed class ComputeProcessExecutorTests
         Assert.Throws<SandboxBackendException>(() => ComputeProcessExecutor.ParseExitCode(document));
     }
 
+    [Theory]
+    [InlineData(unchecked((int)0x80070102), true)]
+    [InlineData(unchecked((int)0xC0370104), true)]
+    [InlineData(unchecked((int)0x80370105), false)]
+    public void WaitForExit_recognizes_transient_timeouts(int hresult, bool expected)
+        => Assert.Equal(expected, ComputeProcessExecutor.IsTransientWaitTimeout(hresult));
+
     [Fact]
     public void ParseExitCode_throws_when_the_process_has_not_exited()
     {

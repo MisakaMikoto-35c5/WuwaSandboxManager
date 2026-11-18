@@ -104,6 +104,9 @@ internal sealed class ComputeProcessExecutor : IComputeProcessExecutor, ISinglet
     /// overall timeout are honoured rather than blocking indefinitely inside the
     /// native call.
     /// </summary>
+    internal static bool IsTransientWaitTimeout(int hresult)
+        => hresult == HcsProcessNative.HcsEOperationTimeout || hresult == unchecked((int)0x80070102);
+
     private static int WaitForExit(string computeSystemId, IntPtr process, CancellationToken ct)
     {
         var deadline = Environment.TickCount64 + DefaultTimeoutMs;
@@ -125,7 +128,7 @@ internal sealed class ComputeProcessExecutor : IComputeProcessExecutor, ISinglet
 
                 // The slice elapsed but the process is still running; loop.
             }
-            else if (waitHr != HcsProcessNative.HcsEOperationTimeout)
+            else if (!IsTransientWaitTimeout(waitHr))
             {
                 throw HcsProcessErrors.ToException(
                     waitHr, nameof(HcsProcessNative.HcsWaitForProcessExit), document);

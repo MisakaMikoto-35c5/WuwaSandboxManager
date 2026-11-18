@@ -1968,9 +1968,20 @@ API 钩子抓取配置会增加破坏宿主 HCS 的风险，因此没有执行�
 
 同一容器从启动开始采样：
 
-- **30 秒**：`qwinsta` 为 `services 10 Disc` + `console 11 Conn`；console 中有 `csrss`、`winlogon`、`LogonUI`、`fontdrvhost`，并且完整 Server 镜像还有 `dwm.exe`。没有 `wsm-shell`/`wsm-desktop-read` 进程，也没有 `shell.log`/`read.log`。
-- **150 秒**：会话 11 为 `Down`；`LogonUI` 已消失，仍无 shell 或读侧。LSM 只有 #41/#42 对 `PROCESS-BASELIN\Administrator` 的仲裁，以及 #39/#40 reason 11 拆除；没有 #21/#22。
+- **启动后即刻（旧探针误标为 030s）**：`qwinsta` 为 `services 10 Disc` + `console 11 Conn`；console 中有 `csrss`、`winlogon`、`LogonUI`、`fontdrvhost`，并且完整 Server 镜像还有 `dwm.exe`。没有 `wsm-shell`/`wsm-desktop-read` 进程，也没有 `shell.log`/`read.log`。
+- **约 120 秒（旧探针误标为 150s）**：会话 11 为 `Down`；`LogonUI` 已消失，仍无 shell 或读侧。LSM 只有 #41/#42 对 `PROCESS-BASELIN\Administrator` 的仲裁，以及 #39/#40 reason 11 拆除；没有 #21/#22。
 
 因此当前第一桌面断点仍是**自动登录在 shell/userinit 之前未完成**，不是缺少虚拟显示设备。后续必须针对当前日志定位登录提交与完成之间的条件，不能再把双启动本身当作解锁。
 
 证据：`artifacts/process-isolate-20261118/`（`start.log`、`exec-zero.log`、`baseline-030s.txt`、`baseline-150s.txt`）。本轮未出现 `0x80370106`。
+
+### 32.3 修正计时后的登录证据
+
+随后探针改为从 `start` 返回起真正等待 30/150 秒，并加入不输出密码的凭据验证。结果：
+
+- `AutoAdminLogon=1`、`AutoLogonCount=99`、`ForceAutoLogon=1` 均在来宾生效，`AutoLogonSID` 与当前 Administrator SID 完全一致。
+- 来宾直接读取 `DefaultPassword` 后调用 `LogonUser`（不把密码写出）：域为 `.`、当前计算机名或空字符串均 `ok=True err=0`。
+- Winlogon 出现 `Authentication stopped. Result 0`；Security 中有 Administrator Type 2 / User32 的 4624。另一次运行曾出现 Result 1326，但相同配置密码的随后直接验证成功，因此不能据此把持久密码或 SID 当作当前根因。
+- `ProfSvc`、`SessionEnv`、`TermService`、`UserManager` 均 Running/Automatic，Administrator profile 已创建。即使把 `Shell` 修正为 `cmd.exe /k C:\wsm\wsm-shell.cmd`，真实 30 秒样本仍为 `Conn`，没有 shell/Agent；150 秒样本为 `Down`，没有 LSM #21/#22。
+
+所以当前卡点精确地位于**认证/仲裁之后、userinit 之前**；不是密码、SID、服务未启动、虚拟显示器缺失或裸 `.cmd` shell 中任何单一因素。正在用与宿主版本一致的客户端层做进程隔离对照，以区分 Server 镜像登录链与共享宿主运行时条件。

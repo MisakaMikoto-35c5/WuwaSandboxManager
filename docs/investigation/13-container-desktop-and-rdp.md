@@ -1950,3 +1950,27 @@ API 钩子抓取配置会增加破坏宿主 HCS 的风险，因此没有执行�
 人工恢复边界已移至独立文档：[14-hcs-0x80370106.md](14-hcs-0x80370106.md)。
 用户随后确认本次操作并未搞坏 HCS 系统；本轮阻塞已解除，后续先对比历史可用直接 HCS 配置，
 不重复同一次失败启动。今后新出现 `0x80370106` 时仍立即停止。
+
+---
+
+## 32. 2026-11-18 当前进程隔离基线：双启动失败与单启动复测
+
+本轮只使用 `WindowsContainerEngine` 和完整 Server 2022 进程隔离镜像
+`C:\wsm-images\server-full-ltsc2022`，没有启动或修改 HCS VM，也没有尝试 RDP。
+
+### 32.1 启动生命周期
+
+- 原双启动路径在首次配置后来宾账户后终止容器时，`HcsTerminateComputeSystem` 等待超时；继续等待同 ID 消失又超时，因为注册保持 `Stopped`。
+- 当前系统 `computecore.dll` 与 `vmcompute.dll` 的导出均已检查，均没有 `HcsDeleteComputeSystem`；一次实际调用得到 `EntryPointNotFoundException`。该无效 API 改动已撤回。
+- 改为首次启动内配置账户/自动登录后，真实容器 `f0a7e352-d192-460c-9295-3a2c5e130baf` 的产品 `create/start` 成功，来宾 `cmd.exe /c exit 0` 返回 0。单启动消除了终止并重建容器这一故障点，但不代表桌面已可用。
+
+### 32.2 会话时间线
+
+同一容器从启动开始采样：
+
+- **30 秒**：`qwinsta` 为 `services 10 Disc` + `console 11 Conn`；console 中有 `csrss`、`winlogon`、`LogonUI`、`fontdrvhost`，并且完整 Server 镜像还有 `dwm.exe`。没有 `wsm-shell`/`wsm-desktop-read` 进程，也没有 `shell.log`/`read.log`。
+- **150 秒**：会话 11 为 `Down`；`LogonUI` 已消失，仍无 shell 或读侧。LSM 只有 #41/#42 对 `PROCESS-BASELIN\Administrator` 的仲裁，以及 #39/#40 reason 11 拆除；没有 #21/#22。
+
+因此当前第一桌面断点仍是**自动登录在 shell/userinit 之前未完成**，不是缺少虚拟显示设备。后续必须针对当前日志定位登录提交与完成之间的条件，不能再把双启动本身当作解锁。
+
+证据：`artifacts/process-isolate-20261118/`（`start.log`、`exec-zero.log`、`baseline-030s.txt`、`baseline-150s.txt`）。本轮未出现 `0x80370106`。

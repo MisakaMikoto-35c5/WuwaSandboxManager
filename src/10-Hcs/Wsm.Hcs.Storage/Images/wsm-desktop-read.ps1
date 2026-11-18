@@ -827,16 +827,18 @@ function Publish-CaptureStatus([string] $health) {
     $publishedSequence = [int64]0
     if (Get-Variable -Name sequence -ErrorAction SilentlyContinue) { $publishedSequence = [int64]$sequence }
     $body = "version=1`nwriterPid=$PID`nsequence=$publishedSequence`nhealth=$health`n"
-    $statusTemp = $statusPath + '.tmp'
+    $stream = $null
     try {
-        [IO.File]::WriteAllText($statusTemp, $body)
-        if (Test-Path $statusPath) {
-            [IO.File]::Replace($statusTemp, $statusPath, $null)
-        } else {
-            [IO.File]::Move($statusTemp, $statusPath)
-        }
+        $stream = [IO.File]::Open(
+            $statusPath,
+            [IO.FileMode]::OpenOrCreate,
+            [IO.FileAccess]::Write,
+            [IO.FileShare]::ReadWrite)
+        $stream.SetLength(0)
+        $bytes = [Text.Encoding]::UTF8.GetBytes($body)
+        $stream.Write($bytes, 0, $bytes.Length)
     } finally {
-        if (Test-Path $statusTemp) { Remove-Item $statusTemp -Force -ErrorAction SilentlyContinue }
+        if ($stream) { $stream.Dispose() }
     }
 }
 

@@ -333,6 +333,19 @@ public sealed class ContainerImageCustomizerTests : IDisposable
     }
 
     [Fact]
+    public void Mirror_status_uses_a_shared_stream_instead_of_file_replace()
+    {
+        const string resource = "Wsm.Hcs.Storage.Images.wsm-desktop-read.ps1";
+        using var stream = typeof(ContainerImageCustomizer).Assembly.GetManifestResourceStream(resource)
+            ?? throw new InvalidOperationException($"Missing embedded payload '{resource}'.");
+        using var reader = new StreamReader(stream);
+        var script = reader.ReadToEnd();
+
+        Assert.Contains("IO.FileShare]::ReadWrite", script, StringComparison.Ordinal);
+        Assert.DoesNotContain("[IO.File]::Replace", script, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Shell_exits_immediately_when_the_stop_file_already_exists()
     {
         var script = WriteShellScript();

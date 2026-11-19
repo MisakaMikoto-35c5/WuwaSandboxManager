@@ -133,7 +133,7 @@
   <data name="IdentitySection.Text" xml:space="preserve"><value>标识</value></data>
   <data name="NameBox.Header" xml:space="preserve"><value>名称</value></data>
   <data name="EngineLabelHeader.Text" xml:space="preserve"><value>引擎</value></data>
-  <data name="ConfigCaption.Text" xml:space="preserve"><value>保存会重建该定义。</value></data>
+  <data name="ConfigCaption.Text" xml:space="preserve"><value>保存会就地更新该定义并保留其数据。</value></data>
   <data name="ResourcesSection.Text" xml:space="preserve"><value>资源</value></data>
   <data name="MemoryBox.Header" xml:space="preserve"><value>内存 (MB)</value></data>
   <data name="CpuBox.Header" xml:space="preserve"><value>CPU 核数</value></data>
@@ -170,12 +170,18 @@
   <data name="OpenManifestFolderButton.Content" xml:space="preserve"><value>打开所在文件夹</value></data>
   <data name="DangerSection.Text" xml:space="preserve"><value>危险操作</value></data>
   <data name="DeleteButton.Content" xml:space="preserve"><value>删除沙箱</value></data>
+  <data name="DeleteSelectedButton.Content" xml:space="preserve"><value>删除所选</value></data>
+  <data name="SelectInstancesButton.Content" xml:space="preserve"><value>选择</value></data>
+  <data name="DoneSelectingButton.Content" xml:space="preserve"><value>完成</value></data>
+  <data name="SelectedInstancesLabel.Text" xml:space="preserve"><value>已选择：</value></data>
 
   <!-- Delete confirmation -->
   <data name="ConfirmDeleteDialog.Title" xml:space="preserve"><value>删除沙箱？</value></data>
   <data name="ConfirmDeleteDialog.PrimaryButtonText" xml:space="preserve"><value>删除</value></data>
   <data name="ConfirmDeleteDialog.CloseButtonText" xml:space="preserve"><value>取消</value></data>
   <data name="ConfirmDeleteBody.Text" xml:space="preserve"><value>这将永久移除该沙箱定义。</value></data>
+  <data name="ConfirmBatchDeleteDialog.Title" xml:space="preserve"><value>删除所选沙箱？</value></data>
+  <data name="ConfirmBatchDeleteBody.Text" xml:space="preserve"><value>这将永久移除所选的 {0} 个沙箱及其数据。运行中的沙箱会先停止。</value></data>
 
   <!-- Folder access -->
   <data name="Folder.ReadOnly.Text" xml:space="preserve"><value>只读</value></data>
@@ -214,6 +220,8 @@
   <data name="Status.Connected.Text" xml:space="preserve"><value>会话已启动。</value></data>
   <data name="Status.Disconnected.Text" xml:space="preserve"><value>已断开连接。</value></data>
   <data name="Status.Deleted.Text" xml:space="preserve"><value>已删除。</value></data>
+  <data name="Status.BatchDeleted.Text" xml:space="preserve"><value>已删除 {0}/{1} 个沙箱。</value></data>
+  <data name="Status.BatchDeletePartial.Text" xml:space="preserve"><value>已删除 {0}/{1} 个沙箱；{2} 个失败：{3}</value></data>
   <data name="Status.FolderAdded.Text" xml:space="preserve"><value>文件夹已添加。</value></data>
   <data name="Status.FolderRemoved.Text" xml:space="preserve"><value>文件夹已移除。</value></data>
   <data name="Status.LogonAdded.Text" xml:space="preserve"><value>登录命令已添加。</value></data>

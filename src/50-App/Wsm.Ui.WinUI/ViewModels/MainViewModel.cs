@@ -106,6 +106,8 @@ public sealed partial class MainViewModel : ObservableObject
 
     public ObservableCollection<SandboxInstanceViewModel> Instances { get; } = [];
 
+    public ObservableCollection<SandboxInstanceViewModel> SelectedInstances { get; } = [];
+
     /// <summary>
     /// Applications added by the user to the launch list, shared by every
     /// sandbox (persisted in <c>ui-settings.json</c>). Each sandbox may add its
@@ -140,6 +142,8 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _status;
 
     [ObservableProperty] private bool _isBusy;
+
+    [ObservableProperty] private bool _isMultiSelectMode;
 
     [ObservableProperty] private string _environmentSummary = string.Empty;
 
@@ -199,10 +203,18 @@ public sealed partial class MainViewModel : ObservableObject
 
     public bool HasInstances => Instances.Count > 0;
 
+    public int SelectedCount => SelectedInstances.Count;
+
+    public bool HasSelectedInstances => SelectedInstances.Count > 0;
+
+    public bool CanDeleteSelected => IsMultiSelectMode && HasSelectedInstances && !IsBusy;
+
     /// <summary>True when the creation dialog is set to the RemoteApp (RAIL) type.</summary>
     public bool IsNewRailMode => NewTypeIndex == 0;
 
     partial void OnSelectedChanged(SandboxInstanceViewModel? value) => OnPropertyChanged(nameof(HasSelection));
+
+    partial void OnIsMultiSelectModeChanged(bool value) => OnPropertyChanged(nameof(CanDeleteSelected));
 
     partial void OnNewTypeIndexChanged(int value) => OnPropertyChanged(nameof(IsNewRailMode));
 
@@ -230,6 +242,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = ex.Message;
         }
         finally
@@ -293,6 +306,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = ex.Message;
             return false;
         }
@@ -304,6 +318,64 @@ public sealed partial class MainViewModel : ObservableObject
 
     [RelayCommand]
     private async Task RefreshAsync() => await ReloadAsync(Selected?.Id);
+
+    public void UpdateSelectedInstances(IEnumerable<SandboxInstanceViewModel> selected)
+    {
+        var items = selected.Distinct().ToArray();
+        if (SelectedInstances.SequenceEqual(items))
+        {
+            return;
+        }
+
+        SelectedInstances.Clear();
+        foreach (var item in items)
+        {
+            SelectedInstances.Add(item);
+        }
+
+        OnPropertyChanged(nameof(SelectedCount));
+        OnPropertyChanged(nameof(HasSelectedInstances));
+        OnPropertyChanged(nameof(CanDeleteSelected));
+    }
+
+    public async Task DeleteSelectedAsync()
+    {
+        if (!CanDeleteSelected)
+        {
+            return;
+        }
+
+        var selected = SelectedInstances.Select(instance => (instance.Id, instance.Name)).ToArray();
+        var failures = new List<string>();
+        var deleted = 0;
+        IsBusy = true;
+        try
+        {
+            foreach (var instance in selected)
+            {
+                try
+                {
+                    await SessionProcessManager.EndAsync(instance.Id);
+                    await _manager.DeleteAsync(instance.Id);
+                    deleted++;
+                }
+                catch (Exception ex)
+                {
+                    GuiErrorLog.Write(ex, nameof(DeleteSelectedAsync));
+                    failures.Add($"{instance.Name}: {ex.Message}");
+                }
+            }
+
+            await ReloadAsync(null);
+            Status = failures.Count == 0
+                ? _l.Get("Status.BatchDeleted.Text", deleted, selected.Length)
+                : _l.Get("Status.BatchDeletePartial.Text", deleted, selected.Length, failures.Count, string.Join("; ", failures));
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
 
     // --------------------------- Global launch list ---------------------------
 
@@ -344,6 +416,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = ex.Message;
         }
     }
@@ -363,9 +436,13 @@ public sealed partial class MainViewModel : ObservableObject
             Selected = selectId is { } id
                 ? Instances.FirstOrDefault(i => i.Id == id) ?? Instances.FirstOrDefault()
                 : Instances.FirstOrDefault();
+            UpdateSelectedInstances(Selected is { } selected
+                ? new[] { selected }
+                : Array.Empty<SandboxInstanceViewModel>());
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = ex.Message;
         }
         finally
@@ -522,7 +599,11 @@ public sealed partial class MainViewModel : ObservableObject
 
     partial void OnIsElevatedChanged(bool value) => RefreshContainerImageActions();
 
-    partial void OnIsBusyChanged(bool value) => RefreshContainerImageActions();
+    partial void OnIsBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanDeleteSelected));
+        RefreshContainerImageActions();
+    }
 
     partial void OnContainerImageInstallStateChanged(ContainerImageInstallState value)
     {
@@ -594,6 +675,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = _l.Get("ContainerImageDeleteFailed.Text", ex.Message);
         }
         finally
@@ -619,6 +701,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = _l.Get("ContainerImageUseFailed.Text", ex.Message);
         }
     }
@@ -653,6 +736,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = _l.Get("ContainerDesktopPrepareFailed.Text", ex.Message);
         }
         finally
@@ -762,6 +846,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainViewModel));
             Status = _l.Get("ContainerImageError.Generic.Text", ex.Message);
         }
         finally

@@ -133,7 +133,7 @@
   <data name="IdentitySection.Text" xml:space="preserve"><value>Identity</value></data>
   <data name="NameBox.Header" xml:space="preserve"><value>Name</value></data>
   <data name="EngineLabelHeader.Text" xml:space="preserve"><value>Engine</value></data>
-  <data name="ConfigCaption.Text" xml:space="preserve"><value>Saving re-creates this definition.</value></data>
+  <data name="ConfigCaption.Text" xml:space="preserve"><value>Saving updates this definition in place and preserves its data.</value></data>
   <data name="ResourcesSection.Text" xml:space="preserve"><value>Resources</value></data>
   <data name="MemoryBox.Header" xml:space="preserve"><value>Memory (MB)</value></data>
   <data name="CpuBox.Header" xml:space="preserve"><value>CPU cores</value></data>
@@ -170,12 +170,18 @@
   <data name="OpenManifestFolderButton.Content" xml:space="preserve"><value>Open containing folder</value></data>
   <data name="DangerSection.Text" xml:space="preserve"><value>Danger zone</value></data>
   <data name="DeleteButton.Content" xml:space="preserve"><value>Delete sandbox</value></data>
+  <data name="DeleteSelectedButton.Content" xml:space="preserve"><value>Delete selected</value></data>
+  <data name="SelectInstancesButton.Content" xml:space="preserve"><value>Select</value></data>
+  <data name="DoneSelectingButton.Content" xml:space="preserve"><value>Done</value></data>
+  <data name="SelectedInstancesLabel.Text" xml:space="preserve"><value>Selected:</value></data>
 
   <!-- Delete confirmation -->
   <data name="ConfirmDeleteDialog.Title" xml:space="preserve"><value>Delete sandbox?</value></data>
   <data name="ConfirmDeleteDialog.PrimaryButtonText" xml:space="preserve"><value>Delete</value></data>
   <data name="ConfirmDeleteDialog.CloseButtonText" xml:space="preserve"><value>Cancel</value></data>
   <data name="ConfirmDeleteBody.Text" xml:space="preserve"><value>This permanently removes the sandbox definition.</value></data>
+  <data name="ConfirmBatchDeleteDialog.Title" xml:space="preserve"><value>Delete selected sandboxes?</value></data>
+  <data name="ConfirmBatchDeleteBody.Text" xml:space="preserve"><value>This permanently removes {0} selected sandbox(es) and their data. Running sandboxes will be stopped first.</value></data>
 
   <!-- Folder access -->
   <data name="Folder.ReadOnly.Text" xml:space="preserve"><value>read only</value></data>
@@ -214,6 +220,8 @@
   <data name="Status.Connected.Text" xml:space="preserve"><value>Session launched.</value></data>
   <data name="Status.Disconnected.Text" xml:space="preserve"><value>Disconnected.</value></data>
   <data name="Status.Deleted.Text" xml:space="preserve"><value>Deleted.</value></data>
+  <data name="Status.BatchDeleted.Text" xml:space="preserve"><value>Deleted {0} of {1} sandbox(es).</value></data>
+  <data name="Status.BatchDeletePartial.Text" xml:space="preserve"><value>Deleted {0} of {1} sandbox(es); {2} failed: {3}</value></data>
   <data name="Status.FolderAdded.Text" xml:space="preserve"><value>Folder added.</value></data>
   <data name="Status.FolderRemoved.Text" xml:space="preserve"><value>Folder removed.</value></data>
   <data name="Status.LogonAdded.Text" xml:space="preserve"><value>Logon command added.</value></data>

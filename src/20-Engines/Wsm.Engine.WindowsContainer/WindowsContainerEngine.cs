@@ -376,7 +376,7 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSys
         }
 
         var info = _hcs.Get(id.ToString());
-        if (info is null || !info.IsContainer)
+        if (info is null || info.IsStopped || !info.IsContainer)
         {
             return Task.FromResult<SandboxRuntimeInfo?>(null);
         }

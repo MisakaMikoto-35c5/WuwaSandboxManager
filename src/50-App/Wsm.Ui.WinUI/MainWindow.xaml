@@ -78,6 +78,7 @@
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
 
                 <StackPanel Orientation="Horizontal" Spacing="8">
@@ -93,10 +94,12 @@
                     </Border>
                 </StackPanel>
 
-                <ListView Grid.Row="1"
+                <ListView x:Name="InstanceList"
+                          Grid.Row="1"
                           ItemsSource="{Binding Instances}"
                           SelectedItem="{Binding Selected, Mode=TwoWay}"
-                          SelectionMode="Single">
+                          SelectionMode="Single"
+                          SelectionChanged="OnInstanceSelectionChanged">
                     <ListView.ItemTemplate>
                         <DataTemplate x:DataType="vm:SandboxInstanceViewModel">
                             <Grid Padding="2,6" ColumnSpacing="10">
@@ -136,6 +139,28 @@
                            IsHitTestVisible="False"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
                            Visibility="{Binding HasInstances, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
+
+                <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
+                    <Button x:Name="MultiSelectToggleButton"
+                            x:Uid="SelectInstancesButton"
+                            Content="Select"
+                            Click="OnMultiSelectToggleClick" />
+                    <Button x:Uid="DeleteSelectedButton"
+                            Content="Delete selected"
+                            Click="OnDeleteSelectedClick"
+                            IsEnabled="{Binding CanDeleteSelected}"
+                            Visibility="{Binding IsMultiSelectMode, Converter={StaticResource BoolToVisibility}}" />
+                    <StackPanel Orientation="Horizontal"
+                                Spacing="4"
+                                VerticalAlignment="Center"
+                                Visibility="{Binding IsMultiSelectMode, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock x:Uid="SelectedInstancesLabel"
+                                   Text="Selected:"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text="{Binding SelectedCount}"
+                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </StackPanel>
             </Grid>
 
             <!-- Detail -->
@@ -340,7 +365,13 @@
                        Title="Settings"
                        CloseButtonText="Close"
                        DefaultButton="Close">
-            <ScrollViewer MaxHeight="640" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="{Binding Status}"
+                           Margin="0,0,0,8"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ScrollViewer MaxHeight="640" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="16" Width="420">
                     <!-- Language -->
                     <StackPanel Spacing="6">
@@ -604,7 +635,8 @@
                                 Visibility="{Binding IsElevated, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
                     </StackPanel>
                 </StackPanel>
-            </ScrollViewer>
+                </ScrollViewer>
+            </StackPanel>
         </ContentDialog>
 
         <!-- ======================= Create dialog ======================= -->
@@ -688,6 +720,10 @@
                                    SpinButtonPlacementMode="Compact" />
                     </Grid>
                 </Expander>
+                <TextBlock Text="{Binding Status}"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
             </StackPanel>
         </ContentDialog>
 
@@ -699,7 +735,13 @@
                        CloseButtonText="Close"
                        DefaultButton="Primary"
                        PrimaryButtonClick="OnSaveInstanceSettings">
-            <ScrollViewer MaxHeight="540" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <TextBlock Text="{Binding Selected.Status}"
+                           Margin="0,0,0,8"
+                           FontSize="12"
+                           TextWrapping="Wrap"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <ScrollViewer MaxHeight="540" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="14" Width="460">
                     <!-- Identity -->
                     <Border Style="{StaticResource SectionCard}">
@@ -713,7 +755,7 @@
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
                             <TextBlock x:Uid="ConfigCaption"
-                                       Text="Saving re-creates this definition."
+                                       Text="Saving updates this definition in place and preserves its data."
                                        FontSize="11"
                                        TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
@@ -1069,6 +1111,7 @@
                     </Border>
                 </StackPanel>
             </ScrollViewer>
+            </StackPanel>
         </ContentDialog>
 
         <!-- ======================= Delete confirmation ======================= -->
@@ -1078,7 +1121,8 @@
                        PrimaryButtonText="Delete"
                        CloseButtonText="Cancel"
                        DefaultButton="Close">
-            <TextBlock x:Uid="ConfirmDeleteBody"
+            <TextBlock x:Name="ConfirmDeleteBody"
+                       x:Uid="ConfirmDeleteBody"
                        Text="This permanently removes the sandbox definition."
                        TextWrapping="Wrap" />
         </ContentDialog>

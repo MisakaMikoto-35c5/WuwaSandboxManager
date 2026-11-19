@@ -78,12 +78,36 @@ public sealed record SandboxManifest
 
         try
         {
-            return JsonSerializer.Deserialize<SandboxManifest>(json, Options);
+            using var document = JsonDocument.Parse(json);
+            if (HasOutOfRangeMemory(document.RootElement))
+            {
+                return null;
+            }
+
+            return document.RootElement.Deserialize<SandboxManifest>(Options);
         }
         catch (Exception ex) when (ex is JsonException or SandboxValidationException)
         {
             return null;
         }
+    }
+
+    private static bool HasOutOfRangeMemory(JsonElement root)
+    {
+        if (root.ValueKind != JsonValueKind.Object
+            || !root.TryGetProperty(nameof(Recipe), out var recipe)
+            || recipe.ValueKind != JsonValueKind.Object
+            || !recipe.TryGetProperty(nameof(SandboxRecipe.Memory), out var memory)
+            || memory.ValueKind != JsonValueKind.Object
+            || !memory.TryGetProperty(nameof(SandboxMemoryConfiguration.MemoryMb), out var memoryMb)
+            || memoryMb.ValueKind != JsonValueKind.Number
+            || !memoryMb.TryGetInt32(out var value))
+        {
+            return false;
+        }
+
+        return value < SandboxMemoryConfiguration.MinimumMemoryMb
+            || value > SandboxMemoryConfiguration.MaximumMemoryMb;
     }
 
     /// <summary>Reads and parses a manifest file, returning <c>null</c> when missing or invalid.</summary>

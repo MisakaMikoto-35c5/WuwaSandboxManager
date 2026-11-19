@@ -1343,7 +1343,7 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         }
 
         var info = _hcs.Get(id.ToString());
-        if (info is null)
+        if (info is null || info.IsStopped)
         {
             return Task.FromResult<SandboxRuntimeInfo?>(null);
         }

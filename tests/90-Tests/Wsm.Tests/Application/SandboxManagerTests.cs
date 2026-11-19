@@ -51,6 +51,25 @@ public sealed class SandboxManagerTests
     }
 
     [Fact]
+    public async Task Update_preserves_identity_engine_and_creation_time()
+    {
+        var repository = new InMemoryRepository();
+        var manager = Manager(repository, new StubEngine());
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default, SandboxEngineKind.WindowsSandbox);
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\notepad.exe" };
+
+        var updated = await manager.UpdateAsync(created.Id, "Edited", recipe);
+
+        Assert.Equal(created.Id, updated.Id);
+        Assert.Equal(created.CreatedUtc, updated.CreatedUtc);
+        Assert.Equal(SandboxEngineKind.WindowsSandbox, updated.Engine);
+        Assert.Equal("Edited", updated.Name);
+        Assert.Equal("Edited", updated.Recipe.Name.Value);
+        Assert.True(updated.Recipe.RailMode);
+        Assert.Equal(@"C:\Windows\notepad.exe", updated.Recipe.RailProgram);
+    }
+
+    [Fact]
     public async Task Start_passes_the_instance_engine_as_the_preferred_engine()
     {
         var repository = new InMemoryRepository();

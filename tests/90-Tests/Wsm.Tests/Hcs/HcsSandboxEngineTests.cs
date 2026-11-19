@@ -576,6 +576,19 @@ public sealed class HcsSandboxEngineTests
     }
 
     [Fact]
+    public async Task GetRuntime_returns_null_for_a_stopped_system()
+    {
+        var hcs = new FakeHcsClient { ExistingState = "Stopped" };
+        var engine = CreateEngine(hcs, out _, out _);
+        var id = SandboxInstanceId.New();
+        hcs.MarkExisting(id.ToString());
+
+        var runtime = await engine.GetRuntimeAsync(id);
+
+        Assert.Null(runtime);
+    }
+
+    [Fact]
     public async Task GetRuntime_probes_tcp_with_the_endpoint_pinned_guest_ip()
     {
         // Process 1 adopts the running system; process 2 (a fresh engine over
@@ -869,6 +882,8 @@ public sealed class HcsSandboxEngineTests
 
         public TrackingHandle? LastHandle { get; private set; }
 
+        public string ExistingState { get; init; } = "Running";
+
         public List<string> Opened { get; } = new();
 
         public IReadOnlyList<HcsComputeSystemInfo> List(string? query = null)
@@ -896,7 +911,7 @@ public sealed class HcsSandboxEngineTests
                 return null;
             }
 
-            return new HcsComputeSystemInfo { Id = id, State = "Running" };
+            return new HcsComputeSystemInfo { Id = id, State = ExistingState };
         }
 
         private readonly HashSet<string> _existing = new(StringComparer.OrdinalIgnoreCase);

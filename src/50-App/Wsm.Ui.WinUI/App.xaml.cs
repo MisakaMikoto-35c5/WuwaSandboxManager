@@ -91,25 +91,58 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     /// <summary>
     /// Restarts the process so the persisted language is fully re-resolved, then
-    /// shuts the current app down. Callers must persist the choice first.
+    /// shuts the current app down only after the new process starts. Callers must
+    /// persist the choice first.
     /// </summary>
     public void Relaunch()
-    {
-        try
-        {
-            var exe = Environment.ProcessPath;
-            if (!string.IsNullOrWhiteSpace(exe))
+        => RelaunchCore(
+            Environment.ProcessPath,
+            () => _window?.Close(),
+            error =>
             {
-                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
-            }
-        }
-        catch
+                GuiErrorLog.Write(error, nameof(Relaunch));
+                if (_window is MainWindow window)
+                {
+                    window.ViewModel.Status = error.Message;
+                }
+            });
+
+    private static void RelaunchCore(string? exe, Action closeWindow, Action<Exception> reportFailure)
+    {
+        if (!TryStartNewProcess(exe, out var error))
         {
-            // If the relaunch cannot start, keep the current process alive; the
-            // persisted choice still applies on the next manual start.
+            reportFailure(error);
+            return;
         }
 
-        _window?.Close();
+        closeWindow();
+    }
+
+    private static bool TryStartNewProcess(string? exe, out Exception error)
+    {
+        if (string.IsNullOrWhiteSpace(exe))
+        {
+            error = new InvalidOperationException("The current executable path is unavailable.");
+            return false;
+        }
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+            if (process is not null && process.WaitForInputIdle(2000))
+            {
+                error = null!;
+                return true;
+            }
+
+            error = new InvalidOperationException("The new process did not become ready for input.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+            return false;
+        }
     }
 
     private static string? ResolveOpenManifestPath()

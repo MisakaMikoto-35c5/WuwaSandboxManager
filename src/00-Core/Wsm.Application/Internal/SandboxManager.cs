@@ -48,6 +48,15 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
         return ToDto(instance);
     }
 
+    public async Task<SandboxInstanceDto> UpdateAsync(Guid id, string? name, SandboxRecipe recipe, CancellationToken cancellationToken = default)
+    {
+        var instance = await GetRequiredAsync(id, cancellationToken).ConfigureAwait(false);
+        instance.Rename(new SandboxName(string.IsNullOrWhiteSpace(name) ? SandboxName.DefaultValue : name.Trim()));
+        instance.ChangeConfiguration(recipe);
+        await PersistAsync(instance, cancellationToken).ConfigureAwait(false);
+        return ToDto(instance);
+    }
+
     public async Task<IReadOnlyList<SandboxInstanceDto>> ListAsync(CancellationToken cancellationToken = default)
     {
         var instances = await _repository.ListAsync(cancellationToken).ConfigureAwait(false);

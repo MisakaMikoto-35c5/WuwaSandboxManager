@@ -162,6 +162,9 @@ public sealed class ServiceBackedSandboxManagerTests
             return Task.FromResult(Dto());
         }
 
+        public Task<SandboxInstanceDto> UpdateAsync(Guid id, string? name, SandboxRecipe recipe, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
         public Task<IReadOnlyList<SandboxInstanceDto>> ListAsync(CancellationToken cancellationToken = default)
         {
             ListCalls++;

@@ -1331,6 +1331,18 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     }
 
     public Task<SandboxRuntimeInfo?> GetRuntimeAsync(SandboxInstanceId id, CancellationToken cancellationToken = default)
+        => GetRuntimeCoreAsync(id, transport: null, cancellationToken);
+
+    public Task<SandboxRuntimeInfo?> GetRuntimeAsync(
+        SandboxInstanceId id,
+        RdpTransportKind transport,
+        CancellationToken cancellationToken = default)
+        => GetRuntimeCoreAsync(id, transport, cancellationToken);
+
+    private Task<SandboxRuntimeInfo?> GetRuntimeCoreAsync(
+        SandboxInstanceId id,
+        RdpTransportKind? transport,
+        CancellationToken cancellationToken)
     {
         EnsureElevated();
 
@@ -1348,11 +1360,11 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
             return Task.FromResult<SandboxRuntimeInfo?>(null);
         }
 
-        // `connect` reaches the runtime only through here (it never calls
-        // StartAsync in this process), so the TCP transport the starting
-        // process set up must be re-probed: when the guest's RDP-Tcp listener
-        // answers, prefer it over the globally arbitrated named pipe.
-        var guestIp = ProbeTcpTransport(id);
+        // A cross-process TCP connect must re-probe the listener set up by the
+        // starting process. Named-pipe instances never need HNS or guest network
+        // probes; besides being unnecessary, those synchronous platform calls can
+        // stall state reconciliation and leave the GUI indefinitely "Starting".
+        var guestIp = transport is null or RdpTransportKind.Tcp ? ProbeTcpTransport(id) : null;
 
         return Task.FromResult<SandboxRuntimeInfo?>(new SandboxRuntimeInfo
         {

@@ -362,7 +362,8 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
                     continue;
                 }
 
-                var runtime = await engine.GetRuntimeAsync(instance.Id, cancellationToken).ConfigureAwait(false);
+                var runtime = await engine.GetRuntimeAsync(
+                    instance.Id, instance.Recipe.Transport, cancellationToken).ConfigureAwait(false);
                 runtime = ApplyRecipeRailProgram(instance, EnforceRecipeTransport(instance, engine, runtime));
                 if (runtime is not null)
                 {
@@ -390,7 +391,7 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
         CancellationToken cancellationToken)
     {
         var runtime = instance.Runtime
-            ?? await engine.GetRuntimeAsync(instance.Id, cancellationToken).ConfigureAwait(false);
+            ?? await engine.GetRuntimeAsync(instance.Id, instance.Recipe.Transport, cancellationToken).ConfigureAwait(false);
         return ApplyRecipeRailProgram(instance, EnforceRecipeTransport(instance, engine, runtime));
     }
 

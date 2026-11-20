@@ -589,6 +589,27 @@ public sealed class HcsSandboxEngineTests
     }
 
     [Fact]
+    public async Task GetRuntime_for_named_pipe_does_not_probe_hns_or_the_guest()
+    {
+        var hcs = new FakeHcsClient
+        {
+            StandardOutputFor = command => command.Contains("ipconfig")
+                ? "   IPv4 Address. . . . . . . . . . . . : 172.21.95.238\r\n"
+                : string.Empty,
+        };
+        var engine = CreateEngine(hcs, out _, out var network);
+        var id = SandboxInstanceId.New();
+        hcs.MarkExisting(id.ToString());
+
+        var runtime = await ((ISandboxEngine)engine).GetRuntimeAsync(id, RdpTransportKind.NamedPipe);
+
+        Assert.NotNull(runtime);
+        Assert.Equal(RdpTransportKind.NamedPipe, runtime!.Transport);
+        Assert.Empty(network.EndpointQueries);
+        Assert.Empty(hcs.Processes);
+    }
+
+    [Fact]
     public async Task GetRuntime_probes_tcp_with_the_endpoint_pinned_guest_ip()
     {
         // Process 1 adopts the running system; process 2 (a fresh engine over
@@ -1114,8 +1135,13 @@ public sealed class HcsSandboxEngineTests
         /// <summary>The endpoint <see cref="GetEndpointByNameAsync"/> returns; null when unset.</summary>
         public HnsEndpoint? EndpointToReturn { get; set; }
 
+        public List<string> EndpointQueries { get; } = new();
+
         public Task<HnsEndpoint?> GetEndpointByNameAsync(string name, CancellationToken ct = default)
-            => Task.FromResult(EndpointToReturn);
+        {
+            EndpointQueries.Add(name);
+            return Task.FromResult(EndpointToReturn);
+        }
 
         public Task<IReadOnlyList<string>> GetIpAddressesAsync(string computeSystemId, CancellationToken ct = default)
             => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());

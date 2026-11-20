@@ -215,6 +215,30 @@ public sealed class SandboxManagerTests
         Assert.NotNull(listed.Runtime);
     }
 
+    [Theory]
+    [InlineData(RdpTransportKind.NamedPipe)]
+    [InlineData(RdpTransportKind.Tcp)]
+    public async Task List_reconciliation_passes_the_recipe_transport_to_the_engine(RdpTransportKind transport)
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+        var created = await manager.CreateAsync(
+            "Box", SandboxRecipe.Default with { Transport = transport });
+
+        engine.RunningToReport.Add(SandboxInstanceId.From(created.Id));
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = transport,
+        };
+
+        await manager.ListAsync();
+
+        Assert.Equal(transport, engine.LastRuntimeTransport);
+    }
+
     [Fact]
     public async Task List_fills_the_rail_program_from_the_recipe_for_a_foreign_instance()
     {
@@ -1116,8 +1140,19 @@ public sealed class SandboxManagerTests
         /// <summary>What the cross-process probe (<see cref="GetRuntimeAsync"/>) reports.</summary>
         public SandboxRuntimeInfo? RuntimeToReport { get; set; }
 
+        public RdpTransportKind? LastRuntimeTransport { get; private set; }
+
         public Task<SandboxRuntimeInfo?> GetRuntimeAsync(SandboxInstanceId id, CancellationToken cancellationToken = default)
             => Task.FromResult(RuntimeToReport);
+
+        public Task<SandboxRuntimeInfo?> GetRuntimeAsync(
+            SandboxInstanceId id,
+            RdpTransportKind transport,
+            CancellationToken cancellationToken = default)
+        {
+            LastRuntimeTransport = transport;
+            return Task.FromResult(RuntimeToReport);
+        }
 
         public Task<SandboxCheckpoint> SaveCheckpointAsync(
             SandboxInstanceId id,

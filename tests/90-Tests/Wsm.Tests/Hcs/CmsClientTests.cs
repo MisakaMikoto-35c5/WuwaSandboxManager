@@ -34,6 +34,9 @@ public sealed class CmsClientTests
             Assert.Equal(IntPtr.Zero, config.Storage78);
             Assert.Equal("WindowsSandbox", native.Madrid);
             Assert.Equal("WindowsSandbox", native.Sandbox);
+            Assert.Equal(1, native.AddHostNetworkCalls);
+            Assert.Equal(native.Activity, native.AddHostNetworkActivity);
+            Assert.NotEqual(Guid.Empty, native.AddHostNetworkId);
         }
 
         Assert.True(native.ActivityClosed);
@@ -109,6 +112,9 @@ public sealed class CmsClientTests
         public string? Sandbox { get; private set; }
         public uint SidCount { get; private set; }
         public string? SidItem0Prefix { get; private set; }
+        public int AddHostNetworkCalls { get; set; }
+        public IntPtr AddHostNetworkActivity { get; set; }
+        public Guid AddHostNetworkId { get; set; }
 
         public int CreateContainer(ref Guid id, int type, IntPtr configuration, IntPtr reserved, uint access, out IntPtr container)
         {
@@ -145,6 +151,20 @@ public sealed class CmsClientTests
             _activityCallback = callback;
             var notification = new CmsNotification { Status = 0, Value = ActivityResult };
             callback(ref notification, context);
+            return 0;
+        }
+
+        public int GetNetworkId(IntPtr reserved, out Guid networkId)
+        {
+            networkId = Guid.Parse("c08cb7b8-9b3c-408e-8e30-5e16a3aeb444");
+            return 0;
+        }
+
+        public int AddHostNetworkToContainer(IntPtr activity, ref Guid networkId, string hostNetworkName, string endpointName)
+        {
+            AddHostNetworkCalls++;
+            AddHostNetworkActivity = activity;
+            AddHostNetworkId = networkId;
             return 0;
         }
 

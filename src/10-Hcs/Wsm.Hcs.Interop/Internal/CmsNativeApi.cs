@@ -18,6 +18,12 @@ internal sealed class CmsNativeApi : ICmsNativeApi
     [DllImport(Library, EntryPoint = "CmsStartActivityAsync", ExactSpelling = true)]
     private static extern int StartActivityAsyncNative(IntPtr activity, CmsNotificationCallback callback, IntPtr context);
 
+    [DllImport(Library, EntryPoint = "CmsGetNetworkId", ExactSpelling = true)]
+    private static extern int GetNetworkIdNative(IntPtr reserved, out Guid networkId);
+
+    [DllImport(Library, EntryPoint = "CmsAddHostNetworkToContainer", ExactSpelling = true, CharSet = CharSet.Unicode)]
+    private static extern int AddHostNetworkToContainerNative(IntPtr activity, ref Guid networkId, string hostNetworkName, string endpointName);
+
     [DllImport(Library, EntryPoint = "CmsCloseActivity", ExactSpelling = true)]
     private static extern int CloseActivityNative(ref IntPtr activity);
 
@@ -35,6 +41,12 @@ internal sealed class CmsNativeApi : ICmsNativeApi
 
     public int StartActivityAsync(IntPtr activity, CmsNotificationCallback callback, IntPtr context)
         => StartActivityAsyncNative(activity, callback, context);
+
+    public int GetNetworkId(IntPtr reserved, out Guid networkId)
+        => GetNetworkIdNative(reserved, out networkId);
+
+    public int AddHostNetworkToContainer(IntPtr activity, ref Guid networkId, string hostNetworkName, string endpointName)
+        => AddHostNetworkToContainerNative(activity, ref networkId, hostNetworkName, endpointName);
 
     public int CloseActivity(ref IntPtr activity) => CloseActivityNative(ref activity);
 

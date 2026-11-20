@@ -35,6 +35,17 @@ public interface ISandboxEngine
     /// <summary>Gets live runtime information, or <c>null</c> when not running.</summary>
     Task<SandboxRuntimeInfo?> GetRuntimeAsync(SandboxInstanceId id, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Gets live runtime information for an instance whose recipe selects
+    /// <paramref name="transport"/>. Engines that need to probe a transport can
+    /// limit that work to the selected one; other engines use the default path.
+    /// </summary>
+    Task<SandboxRuntimeInfo?> GetRuntimeAsync(
+        SandboxInstanceId id,
+        RdpTransportKind transport,
+        CancellationToken cancellationToken = default)
+        => GetRuntimeAsync(id, cancellationToken);
+
     /// <summary>Maps a host folder into a running instance.</summary>
     Task MapFolderAsync(SandboxInstanceId id, MappedFolder folder, CancellationToken cancellationToken = default)
         => throw NotSupported(nameof(MapFolderAsync));

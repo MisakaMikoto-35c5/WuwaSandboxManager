@@ -49,7 +49,7 @@
 | 提权 / Elevation | `Wsm.Host.Elevation`（`IElevationService`） | `Infrastructure/Elevation/*` |
 | 多实例策略 / Multi-instance policy | `Wsm.Host.Policy`（`IMultiInstancePolicy`） | `Infrastructure/Environment/SandboxMultiInstancePolicy` |
 | 本地化 / Localization | `Wsm.Localization`（`WindowsSandboxManagerResource`，内嵌 JSON `en`/`zh-Hans`，`IStringLocalizer`） | （新拆 / new） |
-| 表现层 / Presentation | `Wsm.Cli`（`wsm`，Native AOT）、`Wsm.Cli.Core`（共享命令层）、`Wsm.Cli.Gui`（`wsm-gui`，WPF/RAIL/WinForms 伴随进程）、`Wsm.Ui.WinUI`（WinUI3，`.resw`/`x:Uid`）、`Wsm.Rdp.WinUI`（WinUI3 RDP 连接器进程） | `Cli/*`、`App/*` |
+| 表现层 / Presentation | `Wsm.Cli`（`wsm`，Native AOT）、`Wsm.Cli.Core`（共享命令层）、`Wsm.Cli.Session`（`wsm-session`，WPF/RAIL/WinForms 会话宿主）、`Wsm.Ui.WinUI`（WinUI3，`.resw`/`x:Uid`）、`Wsm.Rdp.WinUI`（WinUI3 RDP 连接器进程） | `Cli/*`、`App/*` |
 | 测试 / Tests | `Wsm.Tests`（直接组合 `IServiceCollection`，635 个测试） | `tests/WindowsSandboxManager.Tests` |
 
 > 旧的 `Infrastructure/DependencyInjection.cs` 与 `Application/DependencyInjection.cs`（手写 DI 扩展）

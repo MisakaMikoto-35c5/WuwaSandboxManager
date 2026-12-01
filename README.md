@@ -55,7 +55,7 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
 仓库是**显式组合的模块化单体**：每个程序集通过一个 `AddXxx(this IServiceCollection)` 扩展暴露注册，
 程序集之间只引用公共契约（实现 `internal`）；**没有 ABP / Autofac / 约定扫描**，所有注册都直接落在
 `IServiceCollection` 上，可用于 Native AOT 与裁剪。`.slnx` 仍是按职责分层的解决方案文件。共 **41 个程序集**
-（含 Native AOT CLI `Wsm.Cli`、共享命令层 `Wsm.Cli.Core` 与 GUI 伴随进程 `Wsm.Cli.Gui`）。
+（含 Native AOT CLI `Wsm.Cli`、共享命令层 `Wsm.Cli.Core` 与会话伴随进程 `Wsm.Cli.Session`）。
 命名空间根 **== 程序集名**（`Wsm.*`）；旧的 `WindowsSandboxManager.*` 命名空间已全部消除。
 
 > 组合方式：每个程序集里有一个 `*ServiceCollectionExtensions`，例如 `services.AddHcsEngine()`、
@@ -66,7 +66,7 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
 ┌────────────────────────────────────────────────────────────────────────┐
 │ 表示层 Presentation  /src/50-App/                                       │
 │   Wsm.Cli (wsm, Native AOT)  Wsm.Cli.Core (命令实现)                    │
-│   Wsm.Cli.Gui (wsm-gui, WPF/RAIL/WinForms 伴随进程)                     │
+│   Wsm.Cli.Session (wsm-session, WPF/RAIL/WinForms 会话伴随进程)         │
 │   Wsm.Ui.WinUI (WinUI3 GUI)  Wsm.Rdp.WinUI (WinUI3 连接器进程)          │
 └──────────────┬────────────────────────────────┬────────────────────────┘
                │ ISandboxManager                │ IAppLocalizer / ResourceLoader
@@ -188,20 +188,36 @@ dotnet run --project src/50-App/Wsm.Ui.WinUI
 
 ### Native AOT
 
-`wsm` 是 **Native AOT** 可发布的 CLI（WinUI/WPF/WinForms 本身不支持 AOT，因此 GUI 宿主保持 JIT）。
-会话呈现与 `desktop-view` 这类需要 WinForms 的命令由伴随进程 `wsm-gui.exe` 承担；AOT 版 `wsm`
-在需要时自动启动它。把两个输出放在同一目录即可：
+`wsm` 是 **Native AOT** 可发布的 CLI；WinUI3 管理界面与 RDP 连接器也按 Windows App SDK 的
+实验性 **Native AOT** 支持发布（连接器内部的 `mstscax` ActiveX/COM 已在 Windows 11 上做过启动验证）。
+WPF/WinForms 会话宿主本身不支持 AOT，因此由 `wsm-session.exe` 承担；AOT 版 `wsm`
+在需要时自动启动它。把发布输出放在同一目录即可：
 
 ```powershell
 dotnet publish src/50-App/Wsm.Cli -c Release -r win-x64 --self-contained true -o publish/wsm
-dotnet publish src/50-App/Wsm.Cli.Gui -c Release -r win-x64 --self-contained true -o publish/wsm-gui
+dotnet publish src/50-App/Wsm.Cli.Session -c Release -r win-x64 --self-contained true -o publish/wsm-session
+dotnet publish src/50-App/Wsm.Ui.WinUI -c Release -r win-x64 --self-contained true -o publish/ui
+dotnet publish src/50-App/Wsm.Rdp.WinUI -c Release -r win-x64 --self-contained true -o publish/connector
 
-# 分发时复制到一起（wsm.exe 会先找同目录的 wsm-gui.exe）
-Copy-Item publish/wsm/wsm.exe publish/wsm-gui/
+# 分发时复制到一起（wsm.exe 会先找同目录的 wsm-session.exe）
+Copy-Item publish/wsm/wsm.exe publish/wsm-session/
 ```
 
+安装包使用 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 打包；CI 会生成
+`wsm-setup-x64.exe`，其中包含管理 GUI、RDP 连接器、AOT CLI 与会话伴随进程：
+
+```powershell
+# 先按 CI 的目录结构生成 artifacts/stage，再执行：
+ISCC.exe installer\wsm.iss
+```
+
+> `wsm-session.exe` **不是**管理界面：它只承载 RDP/桌面查看器会话。管理 GUI 是
+> `Wsm.Ui.WinUI.exe`；安装包会在开始菜单创建「Windows Sandbox Manager」快捷方式指向它。
+> RDP 连接器是独立进程 `Wsm.Rdp.WinUI.exe`，会由 GUI/会话宿主自动启动。
+
 GitHub CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `windows-latest` 上构建
-并发布 AOT CLI；artifact `wsm-win-x64-aot` 保留 **3 天**。CI 不运行单元测试（测试需要 WinUI/Windows
+并发布 AOT 应用与安装包；artifact `wsm-win-x64-aot`（CLI + session）、`wsm-win-x64-aot-apps`
+（AOT GUI + 连接器）和 `wsm-installer` 均保留 **3 天**。CI 不运行单元测试（测试需要 WinUI/Windows
 App SDK 交互式环境，由开发者本地执行）。
 
 ---
@@ -247,7 +263,7 @@ create 选项：
 ```
 
 > **AOT 与 GUI 命令**：AOT 版 `wsm connect` / `multiconnect` / `desktop-view` 会自动启动同目录的
-> `wsm-gui.exe`（WPF / mstscax / WinForms 不能 Native AOT）；`wsm-gui` 可以在开发时单独构建。
+> `wsm-session.exe`（WPF / mstscax / WinForms 不能 Native AOT）；`wsm-session` 可以在开发时单独构建。
 > 其余命令（`env`、`list`、`create`、`start`、`host`、`stop`、`ip`、`exec`、`share`、`checkpoint`、
 > `image`、`multi`、`service`、`elevate`）在 AOT 进程内运行。
 

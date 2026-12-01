@@ -5,7 +5,7 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>Wsm.Cli</RootNamespace>
     <AssemblyName>wsm</AssemblyName>
-    <Description>Native AOT command line interface for the Windows Sandbox Manager. GUI presentation is delegated to the wsm-gui companion.</Description>
+    <Description>Native AOT command line interface for the Windows Sandbox Manager. Session presentation is delegated to the wsm-session companion.</Description>
     <PublishAot>true</PublishAot>
     <IsAotCompatible>true</IsAotCompatible>
     <StripSymbols>true</StripSymbols>

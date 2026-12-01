@@ -4,10 +4,10 @@
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>Wsm.Cli</RootNamespace>
-    <AssemblyName>wsm-gui</AssemblyName>
+    <AssemblyName>wsm-session</AssemblyName>
     <UseWindowsForms>true</UseWindowsForms>
     <PlatformTarget>x64</PlatformTarget>
-    <Description>GUI companion for the wsm CLI: hosts the WPF/RAIL RDP connectors and the WinForms container-desktop viewer, which cannot run in a Native AOT process.</Description>
+    <Description>Session-host companion for the wsm CLI: hosts the WPF/RAIL RDP connectors and the WinForms container-desktop viewer, which cannot run in a Native AOT process.</Description>
   </PropertyGroup>
 
   <ItemGroup>

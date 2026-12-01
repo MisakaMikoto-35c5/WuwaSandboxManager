@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-publish:
-    name: Build and publish Native AOT CLI
+    name: Build and publish Native AOT apps
     runs-on: windows-latest
     timeout-minutes: 60
 
@@ -40,23 +40,77 @@ jobs:
           -c Release -r win-x64 --self-contained true
           -o artifacts/wsm
 
-      - name: Publish GUI companion (wsm-gui.exe)
+      - name: Publish session companion (wsm-session.exe)
         run: >
-          dotnet publish src/50-App/Wsm.Cli.Gui/Wsm.Cli.Gui.csproj
+          dotnet publish src/50-App/Wsm.Cli.Session/Wsm.Cli.Session.csproj
           -c Release -r win-x64 --self-contained true
-          -o artifacts/wsm-gui
+          -o artifacts/wsm-session
 
-      - name: Stage artifact
+      - name: Publish AOT management UI (Wsm.Ui.WinUI.exe)
+        run: >
+          dotnet publish src/50-App/Wsm.Ui.WinUI/Wsm.Ui.WinUI.csproj
+          -c Release -r win-x64 --self-contained true
+          -o artifacts/ui
+
+      - name: Publish AOT RDP connector (Wsm.Rdp.WinUI.exe)
+        run: >
+          dotnet publish src/50-App/Wsm.Rdp.WinUI/Wsm.Rdp.WinUI.csproj
+          -c Release -r win-x64 --self-contained true
+          -o artifacts/connector
+
+      - name: Stage bundle
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force artifacts/wsm-aot | Out-Null
-          Copy-Item artifacts/wsm/wsm.exe artifacts/wsm-aot/
-          Copy-Item artifacts/wsm-gui/* artifacts/wsm-aot/ -Recurse
+          Get-ChildItem artifacts -Recurse -Filter *.pdb | Remove-Item -Force
 
-      - name: Upload AOT artifact (retained 3 days)
+          New-Item -ItemType Directory -Force artifacts/stage/bin/ui, artifacts/stage/bin/connector | Out-Null
+          Copy-Item artifacts/wsm/wsm.exe artifacts/stage/bin/
+          Copy-Item artifacts/wsm-session/* artifacts/stage/bin/ -Recurse
+          Copy-Item artifacts/ui/* artifacts/stage/bin/ui/ -Recurse
+          Copy-Item artifacts/connector/* artifacts/stage/bin/connector/ -Recurse
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.md artifacts/stage/
+
+          New-Item -ItemType Directory -Force artifacts/cli | Out-Null
+          Copy-Item artifacts/wsm/wsm.exe artifacts/cli/
+          Copy-Item artifacts/wsm-session/* artifacts/cli/ -Recurse
+
+      - name: Install Inno Setup
+        run: choco install innosetup --yes --no-progress
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          $isccPath = if ($iscc) { $iscc.Source } else {
+            Get-ChildItem 'C:\Program Files (x86)\Inno Setup*\ISCC.exe' |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $isccPath) { throw 'ISCC.exe not found after installing Inno Setup.' }
+          & $isccPath installer\wsm.iss
+
+      - name: Upload CLI artifact (retained 3 days)
         uses: actions/upload-artifact@v7
         with:
           name: wsm-win-x64-aot
-          path: artifacts/wsm-aot
+          path: artifacts/cli
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Upload AOT GUI and connector (retained 3 days)
+        uses: actions/upload-artifact@v7
+        with:
+          name: wsm-win-x64-aot-apps
+          path: |
+            artifacts/ui
+            artifacts/connector
+          retention-days: 3
+          if-no-files-found: error
+
+      - name: Upload installer (retained 3 days)
+        uses: actions/upload-artifact@v7
+        with:
+          name: wsm-installer
+          path: artifacts/installer
           retention-days: 3
           if-no-files-found: error

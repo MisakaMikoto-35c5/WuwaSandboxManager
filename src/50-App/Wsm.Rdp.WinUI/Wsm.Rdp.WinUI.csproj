@@ -15,8 +15,16 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
+    <!-- Windows App SDK 1.6+ supports experimental Native AOT for WinUI 3.
+         The mstscax ActiveX host still relies on classic COM; this path is
+         published AOT on a best-effort basis and verified on Windows 11. -->
+    <PublishAot>true</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- MVVMTK0045: [ObservableProperty] on fields is fine for this host. -->
+    <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
     <Description>WinUI 3 RDP connector: a XAML window with quick lifecycle controls, full screen and live resize, embedding the mstscax ActiveX control as a child window.</Description>
   </PropertyGroup>
 

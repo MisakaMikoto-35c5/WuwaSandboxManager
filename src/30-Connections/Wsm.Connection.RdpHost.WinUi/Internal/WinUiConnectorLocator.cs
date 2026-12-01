@@ -27,6 +27,23 @@ internal static class WinUiConnectorLocator
             }
         }
 
+        // Deployed layout: <app>\bin\connector\Wsm.Rdp.WinUI.exe next to the
+        // session host or the management UI (which live in bin and bin/ui).
+        for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
+        {
+            var beside = Path.Combine(current.FullName, exeName);
+            if (File.Exists(beside))
+            {
+                return beside;
+            }
+
+            var connector = Path.Combine(current.FullName, "connector", exeName);
+            if (File.Exists(connector))
+            {
+                return connector;
+            }
+        }
+
         for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
         {
             foreach (var projectDirectory in new[]

@@ -23,7 +23,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Wsm.Tests" />
     <InternalsVisibleTo Include="wsm" />
-    <InternalsVisibleTo Include="wsm-gui" />
+    <InternalsVisibleTo Include="wsm-session" />
   </ItemGroup>
 
 </Project>

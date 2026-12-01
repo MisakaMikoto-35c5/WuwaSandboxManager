@@ -3,8 +3,8 @@ using Microsoft.Extensions.Logging;
 using Wsm.Cli;
 using Wsm.Connection.Session;
 
-// GUI companion host. The AOT wsm.exe forwards session presentation and the
-// container-desktop viewer here because WPF, the mstscax ActiveX host and
+// Session-host companion. The AOT wsm.exe forwards session presentation and
+// the container-desktop viewer here because WPF, the mstscax ActiveX host and
 // WinForms are not Native AOT compatible. It can also be run directly.
 var level = Enum.TryParse<LogLevel>(Environment.GetEnvironmentVariable("WSM_LOG_LEVEL"), ignoreCase: true, out var parsed)
     ? parsed

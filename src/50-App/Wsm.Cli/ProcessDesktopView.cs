@@ -1,10 +1,10 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace Wsm.Cli;
 
 /// <summary>
 /// Native AOT implementation of the desktop-viewer port: forwards the request
-/// to <c>wsm-gui desktop-view ...</c> (WinForms) and relays its console output.
+/// to <c>wsm-session desktop-view ...</c> (WinForms) and relays its console output.
 /// </summary>
 internal sealed class ProcessDesktopView : ICliDesktopView
 {
@@ -37,8 +37,8 @@ internal sealed class ProcessDesktopView : ICliDesktopView
 
     private static int Run(IReadOnlyList<string> arguments)
     {
-        var executable = GuiHostLocator.Find();
-        var startInfo = GuiHostLocator.CreateStartInfo(executable);
+        var executable = SessionHostLocator.Find();
+        var startInfo = SessionHostLocator.CreateStartInfo(executable);
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
 

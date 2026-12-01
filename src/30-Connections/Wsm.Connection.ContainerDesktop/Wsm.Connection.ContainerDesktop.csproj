@@ -40,7 +40,7 @@
     <!-- The GUI companion's viewer (desktop-view) maps the frame source through
          the same shared helpers (SharedSectionSource / SectionPassthrough) the
          providers negotiate. -->
-    <InternalsVisibleTo Include="wsm-gui" />
+    <InternalsVisibleTo Include="wsm-session" />
   </ItemGroup>
 
 </Project>

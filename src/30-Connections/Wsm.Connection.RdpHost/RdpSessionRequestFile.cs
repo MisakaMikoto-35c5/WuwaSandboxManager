@@ -14,6 +14,7 @@ public static class RdpSessionRequestFile
     {
         WriteIndented = false,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        TypeInfoResolver = RdpHostJsonContext.Default,
     };
 
     /// <summary>The default directory for request files under <c>%LOCALAPPDATA%</c>.</summary>
@@ -29,7 +30,7 @@ public static class RdpSessionRequestFile
         Directory.CreateDirectory(actual);
 
         var path = Path.Combine(actual, $"{request.SandboxId:D}-{Guid.NewGuid():N}.json");
-        var json = JsonSerializer.Serialize(request, JsonOptions);
+        var json = JsonSerializer.Serialize(request, RdpHostJsonContext.Default.RdpSessionRequest);
         File.WriteAllText(path, json);
         return path;
     }
@@ -38,7 +39,7 @@ public static class RdpSessionRequestFile
     public static RdpSessionRequest Load(string path)
     {
         var json = File.ReadAllText(path);
-        return JsonSerializer.Deserialize<RdpSessionRequest>(json, JsonOptions)
+        return JsonSerializer.Deserialize(json, RdpHostJsonContext.Default.RdpSessionRequest)
             ?? throw new InvalidOperationException($"The RDP session request file '{path}' is empty.");
     }
 

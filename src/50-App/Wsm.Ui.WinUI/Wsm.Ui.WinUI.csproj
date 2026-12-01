@@ -14,11 +14,15 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
+    <!-- Windows App SDK 1.6+ supports experimental Native AOT for WinUI 3. -->
+    <PublishAot>true</PublishAot>
+    <PublishTrimmed>true</PublishTrimmed>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <!-- MVVMTK0045: [ObservableProperty] on fields is fine here; the app is not NativeAOT-published. -->
+    <!-- MVVMTK0045: [ObservableProperty] on fields is fine for this host. -->
     <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
-    <Description>WinUI3 management UI for Windows Sandbox instances (standard .NET DI, multi-engine).</Description>
+    <Description>WinUI3 management UI for Windows Sandbox instances (standard .NET DI, multi-engine, Native AOT).</Description>
   </PropertyGroup>
 
   <ItemGroup>

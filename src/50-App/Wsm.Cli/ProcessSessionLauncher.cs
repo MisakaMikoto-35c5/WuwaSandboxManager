@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Diagnostics;
 using Wsm.Application;
 using Wsm.Domain.ValueObjects;
@@ -7,7 +7,7 @@ namespace Wsm.Cli;
 
 /// <summary>
 /// Native AOT implementation of the session port: it launches the GUI companion
-/// as <c>wsm-gui connect &lt;id&gt; ...</c> and holds the child for the lifetime
+/// as <c>wsm-session connect &lt;id&gt; ...</c> and holds the child for the lifetime
 /// of the session. The child owns the real WPF/RAIL presentation.
 /// </summary>
 internal sealed class ProcessSessionLauncher : ISessionLauncher
@@ -23,8 +23,8 @@ internal sealed class ProcessSessionLauncher : ISessionLauncher
         string? remoteAppArguments = null,
         CancellationToken cancellationToken = default)
     {
-        var executable = GuiHostLocator.Find();
-        var startInfo = GuiHostLocator.CreateStartInfo(executable);
+        var executable = SessionHostLocator.Find();
+        var startInfo = SessionHostLocator.CreateStartInfo(executable);
         startInfo.ArgumentList.Add("connect");
         startInfo.ArgumentList.Add(id.Value.ToString());
 

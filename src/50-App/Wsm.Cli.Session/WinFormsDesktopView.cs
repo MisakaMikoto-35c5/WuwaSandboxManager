@@ -40,7 +40,7 @@ internal sealed class WinFormsDesktopView : ICliDesktopView
         })
         {
             IsBackground = false,
-            Name = "wsm-gui.desktop-view",
+            Name = "wsm-session.desktop-view",
         };
 
         thread.SetApartmentState(ApartmentState.STA);

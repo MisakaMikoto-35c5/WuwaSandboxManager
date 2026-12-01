@@ -3,14 +3,14 @@ using System.Diagnostics;
 namespace Wsm.Cli;
 
 /// <summary>
-/// Locates the <c>wsm-gui.exe</c> companion that hosts the WPF/RAIL RDP
+/// Locates the <c>wsm-session.exe</c> companion that hosts the WPF/RAIL RDP
 /// connectors and the WinForms container-desktop viewer. It is published next
 /// to the AOT CLI; during development it is found under the companion's build
 /// output.
 /// </summary>
-internal static class GuiHostLocator
+internal static class SessionHostLocator
 {
-    private const string ExeName = "wsm-gui.exe";
+    private const string ExeName = "wsm-session.exe";
 
     public static string Find()
     {
@@ -20,7 +20,7 @@ internal static class GuiHostLocator
             return besideCli;
         }
 
-        // Development layout: <repo>\src\50-App\Wsm.Cli.Gui\bin\<config>\net10.0-windows\wsm-gui.exe
+        // Development layout: <repo>\src\50-App\Wsm.Cli.Session\bin\<config>\net10.0-windows\wsm-session.exe
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
             if (!File.Exists(Path.Combine(directory.FullName, "WindowsSandboxManager.slnx")))
@@ -34,7 +34,7 @@ internal static class GuiHostLocator
                     directory.FullName,
                     "src",
                     "50-App",
-                    "Wsm.Cli.Gui",
+                    "Wsm.Cli.Session",
                     "bin",
                     configuration,
                     "net10.0-windows",
@@ -47,8 +47,8 @@ internal static class GuiHostLocator
         }
 
         throw new FileNotFoundException(
-            $"The GUI companion '{ExeName}' was not found next to '{Environment.ProcessPath}'. " +
-            "Session presentation and the desktop viewer require it; publish/build the Wsm.Cli.Gui project.");
+            $"The session companion '{ExeName}' was not found next to '{Environment.ProcessPath}'. " +
+            "Session presentation and the desktop viewer require it; publish/build the Wsm.Cli.Session project.");
     }
 
     public static ProcessStartInfo CreateStartInfo(string executable)

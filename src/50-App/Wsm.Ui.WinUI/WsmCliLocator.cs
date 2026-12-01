@@ -27,6 +27,16 @@ internal static class WsmCliLocator
             }
         }
 
+        // Deployed layout: <app>\bin\ui\Wsm.Ui.WinUI.exe and <app>\bin\wsm.exe.
+        for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
+        {
+            var beside = Path.Combine(current.FullName, exeName);
+            if (File.Exists(beside))
+            {
+                return beside;
+            }
+        }
+
         for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
         {
             foreach (var projectDirectory in new[]

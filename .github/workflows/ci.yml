@@ -74,6 +74,15 @@ jobs:
           Copy-Item artifacts/wsm/wsm.exe artifacts/cli/
           Copy-Item artifacts/wsm-session/* artifacts/cli/ -Recurse
 
+          @"
+Windows Sandbox Manager (portable)
+=================================
+Management GUI : ui\Wsm.Ui.WinUI.exe
+CLI            : wsm.exe
+Session host   : wsm-session.exe
+RDP connector  : connector\Wsm.Rdp.WinUI.exe
+"@ | Set-Content artifacts/stage/bin/README.txt -Encoding utf8
+
       - name: Install Inno Setup
         run: choco install innosetup --yes --no-progress
 
@@ -100,10 +109,8 @@ jobs:
       - name: Upload AOT GUI and connector (retained 3 days)
         uses: actions/upload-artifact@v7
         with:
-          name: wsm-win-x64-aot-apps
-          path: |
-            artifacts/ui
-            artifacts/connector
+          name: wsm-win-x64-portable
+          path: artifacts/stage/bin
           retention-days: 3
           if-no-files-found: error
 

@@ -216,8 +216,8 @@ ISCC.exe installer\wsm.iss
 > RDP 连接器是独立进程 `Wsm.Rdp.WinUI.exe`，会由 GUI/会话宿主自动启动。
 
 GitHub CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `windows-latest` 上构建
-并发布 AOT 应用与安装包；artifact `wsm-win-x64-aot`（CLI + session）、`wsm-win-x64-aot-apps`
-（AOT GUI + 连接器）和 `wsm-installer` 均保留 **3 天**。CI 不运行单元测试（测试需要 WinUI/Windows
+并发布 AOT 应用与安装包；artifact `wsm-win-x64-aot`（CLI + session）、`wsm-win-x64-portable`
+（完整可运行目录，GUI 在 `ui\Wsm.Ui.WinUI.exe`）和 `wsm-installer` 均保留 **3 天**。CI 不运行单元测试（测试需要 WinUI/Windows
 App SDK 交互式环境，由开发者本地执行）。
 
 ---

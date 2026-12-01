@@ -29,6 +29,13 @@ namespace Wsm.Rdp.WinUI;
 /// session at a degenerate desktop that <c>SmartSizing</c> stretched over the
 /// window — a permanently soft picture.
 /// </para>
+/// <para>
+/// The surface's physical size and the monitor's display scaling both travel to
+/// the control: the scale is negotiated while connecting (it is a pre-connect
+/// setting), and a window dragged to a display with another DPI renegotiates it
+/// through <see cref="RdpClientControl.UpdateRemoteDesktopSize"/>, so a Windows
+/// guest re-renders at the new scale instead of being upscaled locally.
+/// </para>
 /// </summary>
 public sealed partial class ConnectorWindow : Window
 {
@@ -50,6 +57,7 @@ public sealed partial class ConnectorWindow : Window
     private DispatcherQueueTimer? _resizeTimer;
     private XamlRoot? _observedXamlRoot;
     private RdpPixelRect _surfaceRect;
+    private int _surfaceScaleFactor = RdpDisplayScale.OneToOne;
     private bool _hasSurfaceRect;
     private bool _started;
     private bool _busy;
@@ -305,19 +313,25 @@ public sealed partial class ConnectorWindow : Window
             return;
         }
 
-        if (!force && _hasSurfaceRect && rect == _surfaceRect)
+        // The monitor's display scaling is part of the display contract: a window
+        // moved to a display with another DPI must renegotiate the guest's scale
+        // even when its physical rectangle stays the same size.
+        var scaleFactor = RdpDisplayScale.FromRasterizationScale(ResolveRasterizationScale());
+
+        if (!force && _hasSurfaceRect && rect == _surfaceRect && scaleFactor == _surfaceScaleFactor)
         {
             return;
         }
 
         _surfaceRect = rect;
+        _surfaceScaleFactor = scaleFactor;
         _hasSurfaceRect = true;
         MoveActiveX(_activeXHandle, rect);
 
         if (_activeXHost is not null && _activeX is not null)
         {
             _activeX.Bounds = _activeXHost.DisplayRectangle;
-            _activeX.SetSurfaceSize(rect.Width, rect.Height);
+            _activeX.SetSurfaceSize(rect.Width, rect.Height, scaleFactor);
         }
 
         if (_activeX?.IsConnected == true)
@@ -365,13 +379,18 @@ public sealed partial class ConnectorWindow : Window
         => ConnectionEventLog.Write(
             "SurfaceGeometry",
             $"dips={Surface.ActualWidth:0.#}x{Surface.ActualHeight:0.#} " +
-            $"scale={ResolveRasterizationScale():0.###} " +
+            $"scale={ResolveRasterizationScale():0.###} scaleFactor={_surfaceScaleFactor}% " +
             $"x={rect.X} y={rect.Y} w={rect.Width} h={rect.Height}");
 
     // ----------------------------- ActiveX hosting -----------------------------
 
     private void StartActiveX(RdpPixelRect rect)
     {
+        // The display scale is part of the connection handshake (the pre-connect
+        // extended settings cannot change once the session started), so it is
+        // resolved here, while the session does not exist yet.
+        var scaleFactor = RdpDisplayScale.FromRasterizationScale(ResolveRasterizationScale());
+
         // WinForms provides only the ActiveX host window here. Creating it under a
         // per-monitor-V2 thread context keeps the popup on the same pixel-space
         // contract as the WinUI window at every display scale.
@@ -409,10 +428,11 @@ public sealed partial class ConnectorWindow : Window
             // Connect runs, so it must be final before the session starts.
             MoveActiveX(_activeXHandle, rect);
             activeX.Bounds = activeXHost.DisplayRectangle;
-            activeX.SetSurfaceSize(rect.Width, rect.Height);
+            activeX.SetSurfaceSize(rect.Width, rect.Height, scaleFactor);
             activeXHost.Show(new HwndOwner(owner));
 
             _surfaceRect = rect;
+            _surfaceScaleFactor = scaleFactor;
             _hasSurfaceRect = true;
             LogSurfaceRect(rect);
         }

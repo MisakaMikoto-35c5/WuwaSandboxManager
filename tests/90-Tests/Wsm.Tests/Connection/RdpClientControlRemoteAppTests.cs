@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.Globalization;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Forms;
@@ -221,7 +222,7 @@ public sealed class RdpClientControlRemoteAppTests
             control.SetSurfaceSize(1300, 760);
             control.UpdateRemoteDesktopSize(display, connected: true);
 
-            Assert.Equal([(1300, 760)], display.Requests);
+            Assert.Equal([new RdpSessionDisplaySettings(1300, 760, 100)], display.Requests);
             Assert.Equal(width, control.Client.DesktopWidth);
             Assert.Equal(height, control.Client.DesktopHeight);
         });
@@ -248,6 +249,65 @@ public sealed class RdpClientControlRemoteAppTests
     }
 
     /// <summary>
+    /// A window moved to a display with another DPI renegotiates the guest's scale
+    /// even though the surface's pixel size did not change: the display settings
+    /// carry the monitor percentage, not only the size.
+    /// </summary>
+    [Fact]
+    public void Update_remote_desktop_size_pushes_a_scale_change_without_a_size_change()
+    {
+        WithHostedControl(control =>
+        {
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+            var display = new RecordingSessionDisplay();
+
+            control.SetSurfaceSize(1280, 800, 100);
+            control.UpdateRemoteDesktopSize(display, connected: true);
+            control.SetSurfaceSize(1280, 800, 150);
+            control.UpdateRemoteDesktopSize(display, connected: true);
+
+            Assert.Equal(
+                [
+                    new RdpSessionDisplaySettings(1280, 800, 100),
+                    new RdpSessionDisplaySettings(1280, 800, 150),
+                ],
+                display.Requests);
+        });
+    }
+
+    /// <summary>
+    /// The initial scale is negotiated as part of the connection: the control
+    /// writes the documented pre-connect <c>DesktopScaleFactor</c> (with the
+    /// standard device scale factor) when the surface carries a non-100% scale.
+    /// </summary>
+    [Fact]
+    public void Apply_settings_writes_the_desktop_scale_factor_before_connecting()
+    {
+        WithHostedControl(control =>
+        {
+            control.SetSurfaceSize(1920, 1200, 150);
+
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+
+            var extended = (IMsRdpExtendedSettings)control.Client.GetOcx()!;
+            Assert.Equal(
+                150u,
+                Convert.ToUInt32(extended.get_Property("DesktopScaleFactor"), CultureInfo.InvariantCulture));
+            Assert.Equal(
+                100u,
+                Convert.ToUInt32(extended.get_Property("DeviceScaleFactor"), CultureInfo.InvariantCulture));
+        });
+    }
+
+    /// <summary>
     /// Container/framebuffer sessions can refuse a live display update. The
     /// failure must stay contained: the control falls back to the connect-time
     /// properties (and <c>SmartSizing</c>) instead of faulting the connector.
@@ -267,7 +327,7 @@ public sealed class RdpClientControlRemoteAppTests
             control.SetSurfaceSize(1300, 760);
             control.UpdateRemoteDesktopSize(display, connected: true);
 
-            Assert.Equal([(1300, 760)], display.Requests);
+            Assert.Equal([new RdpSessionDisplaySettings(1300, 760, 100)], display.Requests);
             Assert.Equal(1300, control.Client.DesktopWidth);
             Assert.Equal(760, control.Client.DesktopHeight);
         });
@@ -604,11 +664,11 @@ public sealed class RdpClientControlRemoteAppTests
 
         public RecordingSessionDisplay(bool fail = false) => _fail = fail;
 
-        public List<(int Width, int Height)> Requests { get; } = [];
+        public List<RdpSessionDisplaySettings> Requests { get; } = [];
 
-        public void UpdateDisplay(int widthPixels, int heightPixels)
+        public void UpdateDisplay(RdpSessionDisplaySettings settings)
         {
-            Requests.Add((widthPixels, heightPixels));
+            Requests.Add(settings);
 
             if (_fail)
             {

@@ -11,15 +11,16 @@ namespace Wsm.Connection.RdpBase;
 /// the soft, blurry picture. The supported live-resize call is
 /// <c>IMsRdpClient9.UpdateSessionDisplaySettings</c>; this contract isolates it
 /// the same way <see cref="IRdpRemoteAppSettings"/> isolates the RAIL writes, so
-/// a test can observe exactly which size a resize hands to the control.
+/// a test can observe exactly which size and scale a resize hands to the control.
 /// </para>
 /// </summary>
 public interface IRdpSessionDisplay
 {
     /// <summary>
-    /// Resizes the connected session to <paramref name="widthPixels"/> by
-    /// <paramref name="heightPixels"/> device pixels at 1:1 (desktop scale
-    /// factor = physical size = the hosted window size).
+    /// Applies <paramref name="settings"/> to the connected session: the guest
+    /// desktop is renegotiated to the surface size (device pixels) and to the
+    /// monitor's desktop scale factor, so the picture stays one device pixel per
+    /// surface pixel and the guest UI matches the local display scaling.
     /// </summary>
-    void UpdateDisplay(int widthPixels, int heightPixels);
+    void UpdateDisplay(RdpSessionDisplaySettings settings);
 }

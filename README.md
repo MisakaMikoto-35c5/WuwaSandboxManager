@@ -124,10 +124,14 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
 - **全屏模式**：工具栏切换（WPF 为无边框最大化 + F11/Esc；WinUI 3 用 `AppWindow` 的 `FullScreenPresenter`）。
 - **窗口缩放**：RDP 表面随窗口自适应。会话桌面尺寸在**连接前**按承载表面的**物理像素**钉死
   （`RdpClientControl.SetSurfaceSize` → `DesktopWidth/Height`），连接后的窗口缩放改用文档化的
-  `IMsRdpClient9.UpdateSessionDisplaySettings`（100% 缩放因子，1:1 像素），尺寸未变化时不重复下发。
+  `IMsRdpClient9.UpdateSessionDisplaySettings`（尺寸与缩放因子一起下发，1:1 像素），尺寸未变化时不重复下发。
   此前 WinUI 3 连接器在 XAML **首次布局之前**就连接、之后只改 `DesktopWidth/Height`（文档规定仅连接前有效），
   来宾桌面停留在极小尺寸并被 `SmartSizing` 放大 ⇒ 画面模糊；WPF 连接器在 `Loaded`（布局完成后）才连接，
   所以同一控件在那边是清晰的。
+- **显示缩放（DPI）**：当前显示器的缩放百分比（`XamlRoot.RasterizationScale`）随尺寸一起下发。连接前写入
+  `IMsRdpExtendedSettings.DesktopScaleFactor`（文档规定连接后不可改；`DeviceScaleFactor` 固定 100，协议只接受
+  100/140/180），连接后把窗口拖到不同 DPI 的显示器时由 `UpdateSessionDisplaySettings` 重新协商。Windows 来宾
+  按新缩放重绘画面，而不是把 100% 的画面在本地放大——来宾 UI 与本地 UI 等大，画面始终物理像素 1:1。
 
 > 注意：`mstscax` 是 ActiveX 控件，WinUI 3 **没有**原生的 ActiveX 承载能力；WinUI 3 连接器把
 > `mstscax`（经 `Wsm.Connection.RdpHost.Ax` 的 WinForms 控件）作为子 HWND 挂到 WinUI 窗口上。这依赖

@@ -327,12 +327,21 @@ live resize.
 
 **修复**：连接延后到 surface 被测量之后（`Loaded`/`SizeChanged`）；未测量（<64px）时既不定位也不连接；
 连接前用 `SetSurfaceSize(物理像素)` 把桌面尺寸钉死（命名管道与 TCP 都钉）；连接后的缩放走
-`UpdateSessionDisplaySettings`（桌面=物理=1:1，缩放因子 100%）并对缩放风暴做 150ms 合并与去重；
-失败（容器/帧缓冲会话拒绝动态缩放）时降级回连接前属性并保留 `SmartSizing` 兜底。判定字段写入
-`%LOCALAPPDATA%\WindowsSandboxManager\rdp-events.log`：`SurfaceGeometry`（DIP/scale/物理矩形）、
-`DesktopSizePinned`（连接前钉死的尺寸与传输）、`DesktopSize`（应用结果与路径）、
-`SessionDisplayUpdateFailed`/`SessionDisplayUpdateFallback`（降级）。**正常时 `SurfaceGeometry` 的
-`w×h` 与 `DesktopSize` 的 `target` 相等**，即像素 1:1。
+`UpdateSessionDisplaySettings`（桌面=物理=1:1）并对缩放风暴做 150ms 合并与去重；
+失败（容器/帧缓冲会话拒绝动态缩放）时降级回连接前属性并保留 `SmartSizing` 兜底。
+
+同一路径也覆盖**显示缩放（DPI）**：连接前把当前显示器的缩放百分比写入
+`IMsRdpExtendedSettings.DesktopScaleFactor`（文档规定连接后不可改；`DeviceScaleFactor` 固定 100，因为协议只接受
+100/140/180，非法值会让对端连桌面缩放因子一起忽略）；窗口被拖到另一块不同 DPI 的显示器时，
+`UpdateSessionDisplaySettings` 把**新的缩放百分比连同新的物理尺寸**一起下发，Windows 来宾按新缩放重绘画面
+（`OnRemoteDesktopSizeChange` 记录对端实际返回的尺寸）。这样高 DPI 下既不会出现"100% 画面 + 本地放大"，
+也不会出现"按 100% 渲染、文字偏小"。
+
+判定字段写入 `%LOCALAPPDATA%\WindowsSandboxManager\rdp-events.log`：`SurfaceGeometry`（DIP/scale/缩放百分比/物理矩形）、
+`DesktopSizePinned`（连接前钉死的尺寸、缩放与传输）、`DesktopSize`（应用结果、缩放与路径）、
+`RemoteDesktopSize`（对端实际尺寸）、`SessionDisplayUpdateFailed`/`SessionDisplayUpdateFallback`（降级）。
+**正常时 `SurfaceGeometry` 的 `w×h` 与 `DesktopSize` 的 `target` 相等、`scaleFactor` 与 `scale` 相等**，即像素 1:1、
+来宾与本地同缩放。
 
 **English**: The symptom was a **soft RDP picture in the WinUI 3 connector while the WPF (WinForms-hosted)
 connector was crisp**: crisp WinUI toolbar text and immediate softness at 100% display scaling. That rules
@@ -347,7 +356,16 @@ WPF connector connects in `Window.Loaded` (after layout), which is why the same 
 The fix defers the session start until the surface is measured, refuses to position/connect an unmeasured
 (<64 px) surface, pins the desktop size from the physical surface before `Connect` (both transports), and
 uses `UpdateSessionDisplaySettings` for live resizes with a 150 ms coalescer, de-duplication and a fallback
-to the pre-connect properties (keeping `SmartSizing` as the safety net). `rdp-events.log` now records
-`SurfaceGeometry`, `DesktopSizePinned`, `DesktopSize` and the failure fallbacks; a healthy session shows the
-same `w×h` in `SurfaceGeometry` and `DesktopSize`, i.e. one device pixel per surface pixel.
+to the pre-connect properties (keeping `SmartSizing` as the safety net).
+
+The same path covers display scaling: the monitor percentage is written to
+`IMsRdpExtendedSettings.DesktopScaleFactor` before `Connect` (Microsoft documents it as unchangeable once the
+session started; `DeviceScaleFactor` stays 100 because the protocol only accepts 100/140/180, and an invalid
+value would make the server ignore the desktop factor as well). A window dragged to a display with another
+DPI renegotiates the scale together with the new physical size through `UpdateSessionDisplaySettings`, and a
+Windows guest re-renders at the new scale (`OnRemoteDesktopSizeChange` records the size the peer actually
+reports). `rdp-events.log` records `SurfaceGeometry` (with `scaleFactor`), `DesktopSizePinned`/`DesktopSize`
+(with `scale`), `RemoteDesktopSize` and the failure fallbacks; a healthy session shows the same `w×h` and the
+same scale in `SurfaceGeometry` and `DesktopSize`, i.e. one device pixel per surface pixel at the local display
+scaling.
 

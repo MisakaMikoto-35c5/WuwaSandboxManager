@@ -55,8 +55,8 @@ public sealed class RdpClientControl : UserControl
     private volatile bool _connected;
     private RdpSessionRequest? _request;
     private Mutex? _cmsConnectMutex;
-    private (int Width, int Height)? _surfaceSize;
-    private (int Width, int Height)? _appliedDesktopSize;
+    private (int Width, int Height, int ScaleFactor)? _surfaceSize;
+    private RdpSessionDisplaySettings? _appliedDisplay;
     private IRdpSessionDisplay? _sessionDisplay;
 
     public RdpClientControl()
@@ -85,6 +85,10 @@ public sealed class RdpClientControl : UserControl
             FatalError?.Invoke(this, args.errorCode);
         };
         _client.OnLogonError += (_, args) => LogonError?.Invoke(this, args.lError);
+        _client.OnRemoteDesktopSizeChange += (_, args) =>
+            ConnectionEventLog.Write(
+                "RemoteDesktopSize",
+                $"actual={args.width}x{args.height} surface={DescribeSurface()}");
         _client.OnLoginComplete += (_, _) =>
         {
             try
@@ -323,7 +327,7 @@ public sealed class RdpClientControl : UserControl
 
     /// <summary>
     /// Records the physical pixel size of the surface that hosts the control and
-    /// pins the guest desktop to it.
+    /// the monitor's display scaling, and pins the guest desktop to them.
     /// <para>
     /// A host that embeds the control in its own window (the WinUI 3 connector's
     /// owned popup) knows the exact surface size in device pixels; the control's
@@ -334,13 +338,23 @@ public sealed class RdpClientControl : UserControl
     /// control happened to have when <c>Connect</c> ran.
     /// </para>
     /// <para>
-    /// This only records the size. Before the connection it is applied by
+    /// <paramref name="desktopScaleFactor"/> is the scaling of the display the
+    /// host window is on, in percent (100 = 96 DPI; see
+    /// <see cref="RdpDisplayScale"/>). It travels with the size because a window
+    /// moved to a display with another DPI must renegotiate the guest's scale,
+    /// not only its pixel size.
+    /// </para>
+    /// <para>
+    /// This only records the display. Before the connection it is applied by
     /// <see cref="ApplySettings(RdpSessionRequest)"/>; on a connected session the
     /// host calls <see cref="UpdateRemoteDesktopSize"/> (usually after coalescing
     /// a resize burst) to push it to the guest.
     /// </para>
     /// </summary>
-    public void SetSurfaceSize(int widthPixels, int heightPixels)
+    public void SetSurfaceSize(
+        int widthPixels,
+        int heightPixels,
+        int desktopScaleFactor = RdpDisplayScale.OneToOne)
     {
         if (widthPixels < MinimumPinnedSurfacePixels || heightPixels < MinimumPinnedSurfacePixels)
         {
@@ -348,19 +362,23 @@ public sealed class RdpClientControl : UserControl
             return;
         }
 
-        _surfaceSize = (widthPixels, heightPixels);
+        _surfaceSize = (
+            widthPixels,
+            heightPixels,
+            Math.Clamp(desktopScaleFactor, RdpDisplayScale.OneToOne, RdpDisplayScale.Maximum));
     }
 
     /// <summary>
-    /// Re-applies the remote desktop size after the hosting surface was resized,
-    /// so the guest desktop follows the window.
+    /// Re-applies the remote display after the hosting surface was resized or
+    /// moved to a display with another DPI, so the guest desktop follows the
+    /// window.
     /// <para>
     /// Before the session connects this writes <c>DesktopWidth</c>/<c>DesktopHeight</c>
     /// (the only supported way to choose the desktop size). Once connected it
     /// uses <c>IMsRdpClient9.UpdateSessionDisplaySettings</c>: Microsoft documents
     /// the two properties as pre-connect only, so relying on them after
     /// <c>Connect</c> leaves a smaller guest desktop that <c>SmartSizing</c>
-    /// stretches over the window — a blurry picture. The size is only pushed
+    /// stretches over the window — a blurry picture. The display is only pushed
     /// when it actually changed, so a layout storm cannot flood the session with
     /// resize requests.
     /// </para>
@@ -377,13 +395,13 @@ public sealed class RdpClientControl : UserControl
     {
         try
         {
-            var target = ResolveTargetDesktopSize();
-            if (target is not { } size)
+            var target = ResolveTargetDisplay();
+            if (target is not { } settings)
             {
                 return;
             }
 
-            if (_appliedDesktopSize == size)
+            if (_appliedDisplay == settings)
             {
                 return;
             }
@@ -396,11 +414,13 @@ public sealed class RdpClientControl : UserControl
                 try
                 {
                     (display ??= _sessionDisplay ??= new AxRdpSessionDisplay(_client))
-                        .UpdateDisplay(size.Width, size.Height);
-                    _appliedDesktopSize = size;
+                        .UpdateDisplay(settings);
+                    _appliedDisplay = settings;
                     ConnectionEventLog.Write(
                         "DesktopSize",
-                        $"target={size.Width}x{size.Height} surface={DescribeSurface()} connected=True path=live");
+                        $"target={settings.WidthPixels}x{settings.HeightPixels} " +
+                        $"scale={settings.DesktopScaleFactor}% surface={DescribeSurface()} " +
+                        "connected=True path=live");
                     return;
                 }
                 catch (Exception ex)
@@ -409,14 +429,16 @@ public sealed class RdpClientControl : UserControl
                     // fall through to the connect-time properties and SmartSizing.
                     ConnectionEventLog.Write(
                         "SessionDisplayUpdateFallback",
-                        $"{size.Width}x{size.Height}: {ex.GetType().Name}: {ex.Message}");
+                        $"{settings.WidthPixels}x{settings.HeightPixels}@{settings.DesktopScaleFactor}%: " +
+                        $"{ex.GetType().Name}: {ex.Message}");
                 }
             }
 
-            ApplyConnectTimeDesktopSize(size);
+            ApplyConnectTimeDesktopSize(settings);
             ConnectionEventLog.Write(
                 "DesktopSize",
-                $"target={size.Width}x{size.Height} surface={DescribeSurface()} connected={connected} " +
+                $"target={settings.WidthPixels}x{settings.HeightPixels} " +
+                $"scale={settings.DesktopScaleFactor}% surface={DescribeSurface()} connected={connected} " +
                 $"path={(connected ? "fallback" : "connect-time")}");
         }
         catch (Exception ex)
@@ -426,11 +448,13 @@ public sealed class RdpClientControl : UserControl
     }
 
     /// <summary>
-    /// The desktop size the session should use, or null when no request is known
-    /// yet. The pinned surface size wins over the hosted control's bounds, so the
-    /// desktop never depends on when WinForms laid the hosted popup out.
+    /// The display the session should use, or null when no request is known yet.
+    /// The pinned surface size and its scale win over the hosted control's
+    /// bounds, so the desktop never depends on when WinForms laid the hosted
+    /// popup out — and a window dragged to a display with another DPI asks for
+    /// the new scale even when its pixel size did not change.
     /// </summary>
-    private (int Width, int Height)? ResolveTargetDesktopSize()
+    private RdpSessionDisplaySettings? ResolveTargetDisplay()
     {
         var request = _request;
         if (request is null)
@@ -439,6 +463,7 @@ public sealed class RdpClientControl : UserControl
         }
 
         var useTcp = request.ServerAddress is { Length: > 0 };
+        var scaleFactor = _surfaceSize?.ScaleFactor ?? RdpDisplayScale.OneToOne;
         var width = _surfaceSize?.Width ?? Width;
         var height = _surfaceSize?.Height ?? Height;
 
@@ -447,31 +472,42 @@ public sealed class RdpClientControl : UserControl
             // RAIL presents remote windows, not a desktop: keep the historical
             // behaviour of only carrying the size through the connect-time
             // properties, without a live display renegotiation.
-            return (width, height);
+            return new RdpSessionDisplaySettings(width, height, scaleFactor);
         }
 
         return useTcp
-            ? (Math.Max(width, MinimumDesktopWidth), Math.Max(height, MinimumDesktopHeight))
-            : (Math.Max(width, MinimumPipeDesktopWidth), Math.Max(height, MinimumPipeDesktopHeight));
+            ? new RdpSessionDisplaySettings(
+                Math.Max(width, MinimumDesktopWidth),
+                Math.Max(height, MinimumDesktopHeight),
+                scaleFactor)
+            : new RdpSessionDisplaySettings(
+                Math.Max(width, MinimumPipeDesktopWidth),
+                Math.Max(height, MinimumPipeDesktopHeight),
+                scaleFactor);
     }
 
-    private void ApplyConnectTimeDesktopSize((int Width, int Height) size)
+    private void ApplyConnectTimeDesktopSize(RdpSessionDisplaySettings settings)
     {
-        if (_client.DesktopWidth != size.Width)
+        if (_client.DesktopWidth != settings.WidthPixels)
         {
-            _client.DesktopWidth = size.Width;
+            _client.DesktopWidth = settings.WidthPixels;
         }
 
-        if (_client.DesktopHeight != size.Height)
+        if (_client.DesktopHeight != settings.HeightPixels)
         {
-            _client.DesktopHeight = size.Height;
+            _client.DesktopHeight = settings.HeightPixels;
         }
 
-        _appliedDesktopSize = size;
+        // The scale factor is part of the connect-time display too (it is written
+        // to the pre-connect extended settings by ApplySettings), so the applied
+        // state carries the whole display.
+        _appliedDisplay = settings;
     }
 
     private string DescribeSurface()
-        => _surfaceSize is { } surface ? $"{surface.Width}x{surface.Height}" : "unset";
+        => _surfaceSize is { } surface
+            ? $"{surface.Width}x{surface.Height}@{surface.ScaleFactor}%"
+            : "unset";
 
     /// <summary>Disconnects the client gracefully (best effort).</summary>
     public void Disconnect()
@@ -552,19 +588,21 @@ public sealed class RdpClientControl : UserControl
         // session derives its size from the hosted control.
         if (!request.RemoteApp)
         {
-            if (_surfaceSize is not null && ResolveTargetDesktopSize() is { } pinned)
+            if (_surfaceSize is not null && ResolveTargetDisplay() is { } pinned)
             {
                 ApplyConnectTimeDesktopSize(pinned);
                 ConnectionEventLog.Write(
                     "DesktopSizePinned",
-                    $"target={pinned.Width}x{pinned.Height} surface={DescribeSurface()} " +
+                    $"target={pinned.WidthPixels}x{pinned.HeightPixels} scale={pinned.DesktopScaleFactor}% " +
+                    $"surface={DescribeSurface()} " +
                     $"transport={(request.ServerAddress is { Length: > 0 } ? "tcp" : "pipe")}");
             }
             else if (request.ServerAddress is { Length: > 0 })
             {
-                ApplyConnectTimeDesktopSize((
+                ApplyConnectTimeDesktopSize(new RdpSessionDisplaySettings(
                     Math.Max(Width, MinimumDesktopWidth),
-                    Math.Max(Height, MinimumDesktopHeight)));
+                    Math.Max(Height, MinimumDesktopHeight),
+                    RdpDisplayScale.OneToOne));
             }
         }
 
@@ -579,6 +617,26 @@ public sealed class RdpClientControl : UserControl
             extended,
             "Workspace Id",
             request.VmId != Guid.Empty ? $"in WindowsSandbox:{request.VmId}" : "in WindowsSandbox");
+
+        // The display scale is part of the connection handshake, not the live
+        // display API: both extended properties are documented as values that
+        // cannot be changed after the connection started. Writing them keeps the
+        // guest UI at the same apparent size as the local UI — the desktop is
+        // already pinned to the surface's physical pixels, so without a scale
+        // factor a 150% monitor would run the guest at 100% and its content would
+        // look too small. A 100% session keeps its historical handshake, and a
+        // refused write only loses the scale (the picture stays sharp), so it
+        // must not take the session down.
+        if (!request.RemoteApp &&
+            _surfaceSize is { } surface &&
+            surface.ScaleFactor != RdpDisplayScale.OneToOne)
+        {
+            TrySetExtended(extended, "DesktopScaleFactor", (uint)surface.ScaleFactor);
+            TrySetExtended(
+                extended,
+                "DeviceScaleFactor",
+                (uint)RdpDisplayScale.StandardDeviceScaleFactor);
+        }
 
         if (string.IsNullOrWhiteSpace(request.ServerAddress))
         {
@@ -637,6 +695,24 @@ public sealed class RdpClientControl : UserControl
 
     private static void SetExtended(IMsRdpExtendedSettings settings, string name, object value)
         => settings.set_Property(name, ref value);
+
+    /// <summary>
+    /// Writes an extended setting whose failure is cosmetic (the display scale):
+    /// the write is logged and ignored instead of failing the connection.
+    /// </summary>
+    private static void TrySetExtended(IMsRdpExtendedSettings settings, string name, object value)
+    {
+        try
+        {
+            SetExtended(settings, name, value);
+        }
+        catch (Exception ex)
+        {
+            ConnectionEventLog.Write(
+                "DesktopScaleFactorFailed",
+                $"{name}: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
 }
 
 /// <summary>Disconnection details raised by <see cref="RdpClientControl.Disconnected"/>.</summary>

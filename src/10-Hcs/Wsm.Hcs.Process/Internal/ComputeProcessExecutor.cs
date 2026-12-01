@@ -1,5 +1,5 @@
 using System.Text.Json;
-using Volo.Abp.DependencyInjection;
+using Wsm.Domain;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Process.Internal;
@@ -17,19 +17,13 @@ namespace Wsm.Hcs.Process.Internal;
 /// or cancellation the process is terminated.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(IComputeProcessExecutor))]
-internal sealed class ComputeProcessExecutor : IComputeProcessExecutor, ISingletonDependency
+internal sealed class ComputeProcessExecutor : IComputeProcessExecutor
 {
     /// <summary>Slice used for the (interruptible) wait loop.</summary>
     private const uint WaitSliceMs = 5_000;
 
     /// <summary>Overall bound for a single command before it is terminated.</summary>
     private const long DefaultTimeoutMs = 10 * 60 * 1_000;
-
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        WriteIndented = false,
-    };
 
     public Task<int> ExecuteAsync(
         string computeSystemId,
@@ -61,7 +55,7 @@ internal sealed class ComputeProcessExecutor : IComputeProcessExecutor, ISinglet
         {
             using var operation = new HcsProcessOperation();
 
-            var parameters = JsonSerializer.Serialize(
+            var parameters = JsonTree.Serialize(
                 new Dictionary<string, object?>
                 {
                     ["CommandLine"] = commandLine,
@@ -73,8 +67,7 @@ internal sealed class ComputeProcessExecutor : IComputeProcessExecutor, ISinglet
                     ["RestrictedToken"] = false,
                     ["EmulateConsole"] = false,
                     ["UseLegacyConsole"] = false,
-                },
-                Options);
+                });
 
             var hr = HcsProcessNative.HcsCreateProcess(
                 system, parameters, operation.Handle, IntPtr.Zero, out process);

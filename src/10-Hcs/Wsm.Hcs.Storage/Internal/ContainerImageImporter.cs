@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Storage.Internal;
@@ -19,8 +18,7 @@ namespace Wsm.Hcs.Storage.Internal;
 /// engine and intentionally skipped to keep the import small.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(IContainerImageImporter))]
-internal sealed class ContainerImageImporter : IContainerImageImporter, ISingletonDependency
+internal sealed class ContainerImageImporter : IContainerImageImporter
 {
     private const string DefaultReference = "mcr.microsoft.com/windows/servercore:ltsc2022";
 

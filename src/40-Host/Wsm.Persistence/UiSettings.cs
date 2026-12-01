@@ -56,13 +56,11 @@ public sealed record UiSettings
 /// <para>
 /// This is deliberately static: the WinUI host must apply the persisted culture
 /// at process start, <b>before</b> any window or resource lookup and before the
-/// ABP container exists. All failures are swallowed and fall back to defaults.
+/// service provider exists. All failures are swallowed and fall back to defaults.
 /// </para>
 /// </summary>
 public static class UiSettingsStore
 {
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
     /// <summary>The default settings file path under <c>%LOCALAPPDATA%</c>.</summary>
     public static string DefaultPath { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -81,7 +79,7 @@ public static class UiSettingsStore
             }
 
             var json = File.ReadAllText(actual);
-            return JsonSerializer.Deserialize<UiSettings>(json, JsonOptions) ?? UiSettings.Default;
+            return JsonSerializer.Deserialize(json, PersistenceJsonContext.Default.UiSettings) ?? UiSettings.Default;
         }
         catch (IOException)
         {
@@ -107,6 +105,6 @@ public static class UiSettingsStore
             Directory.CreateDirectory(directory);
         }
 
-        File.WriteAllText(actual, JsonSerializer.Serialize(settings, JsonOptions));
+        File.WriteAllText(actual, JsonSerializer.Serialize(settings, PersistenceJsonContext.Default.UiSettings));
     }
 }

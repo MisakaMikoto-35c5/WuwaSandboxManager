@@ -1,4 +1,17 @@
-# 12 · 模块化架构（ABP） / Modular Architecture (ABP)
+# 12 · 模块化架构（.NET DI） / Modular Architecture (.NET DI)
+
+> **2026-12 更新 / Update**：ABP（`Volo.Abp.Core` / Autofac / 模块系统 / 虚拟文件系统）已**整体移除**。
+> 每个程序集改为暴露一个 `AddXxx(this IServiceCollection)` 扩展，注册全部显式完成；
+> 本地化改为 `Microsoft.Extensions.Localization` 的 `IStringLocalizer` + 内嵌 JSON；
+> CLI 拆为 Native AOT 的 `wsm`（`Wsm.Cli`）、共享命令层 `Wsm.Cli.Core` 和 GUI 伴随进程
+> `wsm-gui`（`Wsm.Cli.Gui`）。下文关于 ABP 的章节保留为**迁移历史记录**。
+>
+> The ABP stack (`Volo.Abp.Core`, Autofac, the module system and the virtual file system) has been
+> **removed**. Every assembly now exposes an `AddXxx(this IServiceCollection)` extension and performs
+> its registrations explicitly; localization uses `Microsoft.Extensions.Localization` over embedded
+> JSON. The CLI is split into the Native AOT `wsm` (`Wsm.Cli`), the shared command layer
+> `Wsm.Cli.Core`, and the GUI companion `wsm-gui` (`Wsm.Cli.Gui`). The ABP sections below are kept as
+> a migration record.
 
 > 记录 `WindowsSandboxManager` 向 **Volo.Abp.Core 模块化单体**（一模块一程序集、接口化、多引擎）迁移后的架构。
 > Documents the `WindowsSandboxManager` architecture after migrating to a **Volo.Abp.Core modular

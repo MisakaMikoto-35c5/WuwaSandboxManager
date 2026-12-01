@@ -23,13 +23,11 @@ public sealed record ContainerImageMetadata
     /// <summary>The image reference it was imported from (for display).</summary>
     public string? SourceReference { get; init; }
 
-    private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
-
     /// <summary>Writes the metadata into <paramref name="layerPath"/>.</summary>
     public void Write(string layerPath)
     {
         Directory.CreateDirectory(layerPath);
-        File.WriteAllText(Path.Combine(layerPath, FileName), JsonSerializer.Serialize(this, JsonOptions));
+        File.WriteAllText(Path.Combine(layerPath, FileName), JsonSerializer.Serialize(this, ContainerImageJsonContext.Default.ContainerImageMetadata));
     }
 
     /// <summary>
@@ -50,7 +48,7 @@ public sealed record ContainerImageMetadata
             var file = Path.Combine(layerPath, FileName);
             if (File.Exists(file))
             {
-                return JsonSerializer.Deserialize<ContainerImageMetadata>(File.ReadAllText(file));
+                return JsonSerializer.Deserialize(File.ReadAllText(file), ContainerImageJsonContext.Default.ContainerImageMetadata);
             }
         }
         catch

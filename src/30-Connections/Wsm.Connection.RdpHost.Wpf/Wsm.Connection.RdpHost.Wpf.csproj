@@ -19,8 +19,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
-    <PackageReference Include="Volo.Abp.Core" />
-    <PackageReference Include="Volo.Abp.Localization" />
   </ItemGroup>
 
   <ItemGroup>

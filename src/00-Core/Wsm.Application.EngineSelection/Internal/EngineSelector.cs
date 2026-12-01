@@ -1,4 +1,3 @@
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -15,8 +14,7 @@ namespace Wsm.Application.EngineSelection.Internal;
 ///   computed explicitly and never taken from the DI enumeration.</item>
 /// </list>
 /// </summary>
-[ExposeServices(typeof(ISandboxEngineSelector))]
-internal sealed class EngineSelector : ISandboxEngineSelector, ISingletonDependency
+internal sealed class EngineSelector : ISandboxEngineSelector
 {
     private readonly ISandboxEngineRegistry _registry;
 

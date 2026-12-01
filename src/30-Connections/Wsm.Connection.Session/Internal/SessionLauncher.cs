@@ -1,5 +1,5 @@
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
+using Wsm.Application;
 using Wsm.Connection.RailClient;
 using Wsm.Connection.RdpHost;
 using Wsm.Domain.ValueObjects;
@@ -31,8 +31,7 @@ namespace Wsm.Connection.Session.Internal;
 /// credential (from its <c>RdpClientConfig</c>), so both connectors work for it.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(ISessionLauncher))]
-internal sealed class SessionLauncher : ISessionLauncher, ISingletonDependency
+internal sealed class SessionLauncher : ISessionLauncher
 {
     private readonly IRdpSessionHost _rdpHost;
     private readonly IRailClientSessionHost _railClientHost;

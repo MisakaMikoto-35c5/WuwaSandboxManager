@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 using Microsoft.Win32;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 
@@ -12,8 +11,7 @@ namespace Wsm.Hcs.Storage.Internal;
 /// layer's <c>SYSTEM</c> hive so the container boots an interactive console
 /// session. See the interface for why this is an image-level change.
 /// </summary>
-[ExposeServices(typeof(IContainerImageCustomizer))]
-internal sealed class ContainerImageCustomizer : IContainerImageCustomizer, ISingletonDependency
+internal sealed class ContainerImageCustomizer : IContainerImageCustomizer
 {
     /// <summary>
     /// <c>smss.exe</c> creates <c>SessionId</c> 0 (services) plus one interactive

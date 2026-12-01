@@ -1001,7 +1001,7 @@ public sealed class SandboxManagerTests
     private static SandboxManager Manager(ISandboxInstanceRepository repository, ISandboxEngine engine)
     {
         var selector = new EngineSelector(new SandboxEngineRegistry(new ISandboxEngine[] { engine }));
-        return new SandboxManager(repository, selector, new StubSessionLauncher(), NullLogger<SandboxManager>.Instance);
+        return new SandboxManager(repository, selector, new ISessionLauncher[] { new StubSessionLauncher() }, NullLogger<SandboxManager>.Instance);
     }
 
     private static SandboxManager Manager(
@@ -1010,7 +1010,7 @@ public sealed class SandboxManagerTests
         ISessionLauncher sessionLauncher)
     {
         var selector = new EngineSelector(new SandboxEngineRegistry(new ISandboxEngine[] { engine }));
-        return new SandboxManager(repository, selector, sessionLauncher, NullLogger<SandboxManager>.Instance);
+        return new SandboxManager(repository, selector, new ISessionLauncher[] { sessionLauncher }, NullLogger<SandboxManager>.Instance);
     }
 
     private sealed class StubSessionLauncher : ISessionLauncher

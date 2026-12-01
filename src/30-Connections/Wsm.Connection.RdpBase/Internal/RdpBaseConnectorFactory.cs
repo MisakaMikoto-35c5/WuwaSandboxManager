@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Connection.RdpBase.Internal;
 
@@ -8,8 +7,7 @@ namespace Wsm.Connection.RdpBase.Internal;
 /// context and named-pipe connector, then wraps them in a
 /// <see cref="RdpBaseConnector"/>.
 /// </summary>
-[ExposeServices(typeof(IRdpBaseConnectorFactory))]
-internal sealed class RdpBaseConnectorFactory : IRdpBaseConnectorFactory, ISingletonDependency
+internal sealed class RdpBaseConnectorFactory : IRdpBaseConnectorFactory
 {
     /// <summary>Creates the platform context and named-pipe connector.</summary>
     public IRdpBaseConnector Create()

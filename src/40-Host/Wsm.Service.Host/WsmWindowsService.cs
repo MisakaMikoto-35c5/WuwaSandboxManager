@@ -8,7 +8,7 @@ namespace Wsm.Service.Host;
 
 /// <summary>
 /// Windows Service (SCM) host for the WSM agent. The service keeps the
-/// ABP + Kestrel host alive for its whole lifetime so the sandbox VMs — whose
+/// .NET host + Kestrel alive for its whole lifetime so the sandbox VMs — whose
 /// running references are process-local — survive across client calls.
 /// </summary>
 /// <remarks>

@@ -196,7 +196,9 @@ public sealed class WindowMirrorHealthTests
             Directory.CreateDirectory(Path.GetDirectoryName(mirror)!);
             WriteMirror(mirror, writerPid: 101, sequence: 7);
             WriteStatus(mirror, 101, 7, "live");
-            writer = AdvanceWriter(mirror, 101, 7, "live", cancelled.Token);
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            writer = AdvanceWriter(mirror, 101, 7, "live", cancelled.Token, ready: ready);
+            await ready.Task;
             var provider = CreateProvider(new CallbackEngine(() => { }));
 
             var session = await provider.AttachAsync(Request(directory));
@@ -295,13 +297,27 @@ public sealed class WindowMirrorHealthTests
         Write(buffer, table + 32, 0);
         Write(buffer, table + 36, 1);
         buffer[(int)ContainerDesktopMirror.TitleOffset(Geometry, ContainerDesktopMirror.CurrentVersion)] = (byte)'X';
-        File.WriteAllBytes(path, buffer);
+        WriteInPlace(path, buffer);
     }
 
     private static void WriteStatus(string mirror, int writerPid, long sequence, string health)
-        => File.WriteAllText(
+        => WriteInPlace(
             mirror + ".status",
-            $"version=1\nwriterPid={writerPid}\nsequence={sequence}\nhealth={health}\n");
+            System.Text.Encoding.UTF8.GetBytes(
+                $"version=1\nwriterPid={writerPid}\nsequence={sequence}\nhealth={health}\n"));
+
+    /// <summary>
+    /// Tests must update the shared files in place: readers keep them open, so
+    /// an atomic replace would race the reader and kill the writer task.
+    /// </summary>
+    private static void WriteInPlace(string path, byte[] buffer)
+    {
+        using var stream = new FileStream(
+            path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+        stream.SetLength(buffer.Length);
+        stream.Write(buffer, 0, buffer.Length);
+        stream.Flush();
+    }
 
     private static int ReadStatusWriterPid(string mirror)
         => File.ReadAllLines(mirror + ".status")
@@ -311,7 +327,7 @@ public sealed class WindowMirrorHealthTests
 
     private static Task AdvanceWriter(
         string mirror, int writerPid, long initialSequence, string health, CancellationToken cancellationToken,
-        int windowCount = 1, TimeSpan? initialDelay = null)
+        int windowCount = 1, TimeSpan? initialDelay = null, TaskCompletionSource? ready = null)
         => Task.Run(async () =>
         {
             var sequence = initialSequence;
@@ -334,6 +350,7 @@ public sealed class WindowMirrorHealthTests
                     sequence++;
                     WriteMirror(mirror, writerPid, sequence, windowCount);
                     WriteStatus(mirror, writerPid, sequence, health);
+                    ready?.TrySetResult();
                 }
             }
             catch (OperationCanceledException)

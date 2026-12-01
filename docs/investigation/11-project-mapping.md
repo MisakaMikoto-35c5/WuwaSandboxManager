@@ -1,7 +1,7 @@
 # 11 · 本项目映射与能力矩阵 / Project Mapping and Capability Matrix
 
-> 对应代码仓库 `WindowsSandboxManager`（.NET 10，**ABP 模块化 · 一模块一程序集**）。
-> This documents the `WindowsSandboxManager` repository (.NET 10, **ABP modular, one module per assembly**).
+> 对应代码仓库 `WindowsSandboxManager`（.NET 10，**.NET DI 组合 · 一模块一程序集**）。
+> This documents the `WindowsSandboxManager` repository (.NET 10, **.NET DI composition, one module per assembly**).
 
 > **迁移说明 / Migration note**：早期实现是一个 DDD 分层单体
 > `WindowsSandboxManager.{Domain,Application,Infrastructure,Cli,App}`（6 个 csproj），以手写 DI 扩展与
@@ -48,17 +48,18 @@
 | 环境探测 / Environment | `Wsm.Host.Environment`（`ISandboxEnvironment`） | `Infrastructure/Environment/WindowsSandboxEnvironment` |
 | 提权 / Elevation | `Wsm.Host.Elevation`（`IElevationService`） | `Infrastructure/Elevation/*` |
 | 多实例策略 / Multi-instance policy | `Wsm.Host.Policy`（`IMultiInstancePolicy`） | `Infrastructure/Environment/SandboxMultiInstancePolicy` |
-| 本地化 / Localization | `Wsm.Localization`（`WindowsSandboxManagerResource`，ABP JSON `en`/`zh-Hans`） | （新拆 / new） |
-| 表现层 / Presentation | `Wsm.Cli`（`wsm`，`CliModule`）、`Wsm.Ui.WinUI`（WinUI3，`WinUiModule`，`.resw`/`x:Uid`）、`Wsm.Rdp.WinUI`（WinUI3 RDP 连接器进程） | `Cli/*`、`App/*` |
-| 测试 / Tests | `Wsm.Tests`（`TestModule`，284 个测试） | `tests/WindowsSandboxManager.Tests` |
+| 本地化 / Localization | `Wsm.Localization`（`WindowsSandboxManagerResource`，内嵌 JSON `en`/`zh-Hans`，`IStringLocalizer`） | （新拆 / new） |
+| 表现层 / Presentation | `Wsm.Cli`（`wsm`，Native AOT）、`Wsm.Cli.Core`（共享命令层）、`Wsm.Cli.Gui`（`wsm-gui`，WPF/RAIL/WinForms 伴随进程）、`Wsm.Ui.WinUI`（WinUI3，`.resw`/`x:Uid`）、`Wsm.Rdp.WinUI`（WinUI3 RDP 连接器进程） | `Cli/*`、`App/*` |
+| 测试 / Tests | `Wsm.Tests`（直接组合 `IServiceCollection`，635 个测试） | `tests/WindowsSandboxManager.Tests` |
 
-> 旧 `Infrastructure/DependencyInjection.cs` 与 `Application/DependencyInjection.cs`（手写 DI 扩展）
-> 已被 **ABP 约定式 DI**（`ITransientDependency`/`ISingletonDependency` + `[ExposeServices]`）取代，
-> 随旧栈一并删除。
+> 旧的 `Infrastructure/DependencyInjection.cs` 与 `Application/DependencyInjection.cs`（手写 DI 扩展）
+> 曾被 **ABP 约定式 DI** 取代；2026-12 起 ABP 也已移除，每个程序集重新以
+> `AddXxx(this IServiceCollection)` 显式注册（没有约定扫描、Autofac 或模块发现）。
 >
 > The legacy `Infrastructure/DependencyInjection.cs` and `Application/DependencyInjection.cs` (hand-written
-> DI extensions) were replaced by **ABP conventional DI** (`ITransientDependency`/`ISingletonDependency` +
-> `[ExposeServices]`) and deleted with the old stack.
+> DI extensions) were once replaced by **ABP conventional DI**. As of 2026-12 ABP is gone as well: each
+> assembly registers itself through an explicit `AddXxx(this IServiceCollection)` extension (no
+> convention scanning, Autofac or module discovery).
 
 ## 2. 引擎能力矩阵 / Engine capability matrix
 

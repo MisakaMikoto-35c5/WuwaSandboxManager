@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -46,8 +45,7 @@ namespace Wsm.Engine.Hcs;
 /// Runtime folder mapping is not supported and falls back to the
 /// <see cref="ISandboxEngine"/> default-throwing members.
 /// </summary>
-[ExposeServices(typeof(ISandboxEngine))]
-internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
+internal sealed class HcsSandboxEngine : ISandboxEngine
 {
     private const string ElevationMessage =
         "The Host Compute Service (HCS) requires an elevated process. " +

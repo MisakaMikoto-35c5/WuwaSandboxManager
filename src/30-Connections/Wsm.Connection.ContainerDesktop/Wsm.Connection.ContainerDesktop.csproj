@@ -21,7 +21,6 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
     <PackageReference Include="Microsoft.Extensions.Options" />
-    <PackageReference Include="Volo.Abp.Core" />
   </ItemGroup>
 
   <ItemGroup>
@@ -38,9 +37,10 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="Wsm.Tests" />
-    <!-- The CLI viewers (desktop-view) map the frame source through the same shared
-         helpers (SharedSectionSource / SectionPassthrough) the providers negotiate. -->
-    <InternalsVisibleTo Include="wsm" />
+    <!-- The GUI companion's viewer (desktop-view) maps the frame source through
+         the same shared helpers (SharedSectionSource / SectionPassthrough) the
+         providers negotiate. -->
+    <InternalsVisibleTo Include="wsm-gui" />
   </ItemGroup>
 
 </Project>

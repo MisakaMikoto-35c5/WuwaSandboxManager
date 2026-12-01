@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using WindowsUdk.Security.Isolation;
 
 namespace Wsm.Udk.Sandbox.Internal;
@@ -10,8 +9,7 @@ namespace Wsm.Udk.Sandbox.Internal;
 /// Windows Sandbox's own <c>WindowsSandboxServer</c> uses (via the CsWinRT
 /// projection <c>SandboxUDK.dll</c>) to build the VM.
 /// </summary>
-[ExposeServices(typeof(IUdkSandboxHost))]
-internal sealed class ManagedWindowsVmHost : IUdkSandboxHost, ISingletonDependency
+internal sealed class ManagedWindowsVmHost : IUdkSandboxHost
 {
     // The HvSocket services the platform registers on every sandbox VM.
     private static readonly Guid LsmServiceId = new("F58797F6-C9F3-4D63-9BD4-E52AC020E586");

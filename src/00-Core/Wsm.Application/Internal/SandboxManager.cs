@@ -1,10 +1,8 @@
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Application.EngineSelection;
-using Wsm.Connection.Session;
 using Wsm.Engines.Abstractions;
 using Wsm.Persistence;
 
@@ -17,23 +15,22 @@ namespace Wsm.Application.Internal;
 /// behind <see cref="ISandboxEngine"/>; this class owns the lifecycle and the
 /// domain invariants.
 /// </summary>
-[ExposeServices(typeof(ISandboxManager))]
-internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
+internal sealed class SandboxManager : ISandboxManager
 {
     private readonly ISandboxInstanceRepository _repository;
     private readonly ISandboxEngineSelector _selector;
-    private readonly ISessionLauncher _sessionLauncher;
+    private readonly ISessionLauncher? _sessionLauncher;
     private readonly ILogger<SandboxManager> _logger;
 
     public SandboxManager(
         ISandboxInstanceRepository repository,
         ISandboxEngineSelector selector,
-        ISessionLauncher sessionLauncher,
+        IEnumerable<ISessionLauncher> sessionLaunchers,
         ILogger<SandboxManager> logger)
     {
         _repository = repository;
         _selector = selector;
-        _sessionLauncher = sessionLauncher;
+        _sessionLauncher = sessionLaunchers.LastOrDefault();
         _logger = logger;
     }
 
@@ -262,6 +259,13 @@ internal sealed class SandboxManager : ISandboxManager, ISingletonDependency
         var remoteApp = mode == SandboxConnectionMode.RemoteApp;
         var (instanceId, runtime, engine) = await PrepareConnectCoreAsync(
             id, replaceActiveSessions: remoteApp, ensureRemoteAppAllowed: remoteApp, cancellationToken).ConfigureAwait(false);
+
+        if (_sessionLauncher is null)
+        {
+            throw new InvalidOperationException(
+                "No session launcher is composed into this host. Add a connection module " +
+                "(Wsm.Connection.Session) or register a forwarding ISessionLauncher.");
+        }
 
         await _sessionLauncher
             .LaunchAsync(instanceId, runtime, mode, engine.Kind, remoteAppProgram, remoteAppArguments, cancellationToken)

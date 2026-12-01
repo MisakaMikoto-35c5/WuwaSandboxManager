@@ -18,7 +18,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- MVVMTK0045: [ObservableProperty] on fields is fine here; the app is not NativeAOT-published. -->
     <NoWarn>$(NoWarn);MVVMTK0045</NoWarn>
-    <Description>WinUI3 management UI for Windows Sandbox instances (ABP-hosted, multi-engine).</Description>
+    <Description>WinUI3 management UI for Windows Sandbox instances (standard .NET DI, multi-engine).</Description>
   </PropertyGroup>
 
   <ItemGroup>
@@ -26,9 +26,6 @@
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
-    <PackageReference Include="Volo.Abp.Core" />
-    <PackageReference Include="Volo.Abp.Autofac" />
-    <PackageReference Include="Volo.Abp.Localization" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +39,7 @@
     <ProjectReference Include="..\..\40-Host\Wsm.Host.Elevation\Wsm.Host.Elevation.csproj" />
     <ProjectReference Include="..\..\30-Connections\Wsm.Service.Client\Wsm.Service.Client.csproj" />
     <ProjectReference Include="..\..\30-Connections\Wsm.Connection.ContainerDesktop\Wsm.Connection.ContainerDesktop.csproj" />
+    <ProjectReference Include="..\..\30-Connections\Wsm.Connection.RemoteApp\Wsm.Connection.RemoteApp.csproj" />
   </ItemGroup>
 
 </Project>

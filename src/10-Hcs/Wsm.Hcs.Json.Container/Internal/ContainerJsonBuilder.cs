@@ -1,5 +1,4 @@
-using System.Text.Json;
-using Volo.Abp.DependencyInjection;
+using Wsm.Domain;
 
 namespace Wsm.Hcs.Json.Container.Internal;
 
@@ -22,14 +21,8 @@ namespace Wsm.Hcs.Json.Container.Internal;
 /// Optional sections are omitted when they carry no data, because several HCS
 /// builds reject empty-but-present objects at construct time.
 /// </summary>
-[ExposeServices(typeof(IContainerJsonBuilder))]
-internal sealed class ContainerJsonBuilder : IContainerJsonBuilder, ITransientDependency
+internal sealed class ContainerJsonBuilder : IContainerJsonBuilder
 {
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        WriteIndented = false,
-    };
-
     public string Build(ContainerDefinition definition)
     {
         ArgumentNullException.ThrowIfNull(definition);
@@ -114,6 +107,6 @@ internal sealed class ContainerJsonBuilder : IContainerJsonBuilder, ITransientDe
             ["Container"] = container,
         };
 
-        return JsonSerializer.Serialize(root, Options);
+        return JsonTree.Serialize(root);
     }
 }

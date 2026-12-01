@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.ValueObjects;
 using Wsm.Persistence;
 
@@ -11,8 +10,7 @@ namespace Wsm.Connection.RdpHost.Internal;
 /// <c>RdpConnector</c> UI setting, then <see cref="RdpConnectorKind.Wpf"/>.
 /// A malformed value is ignored (and logged at debug level) rather than fatal.
 /// </summary>
-[ExposeServices(typeof(IRdpConnectorPreference))]
-internal sealed class RdpConnectorPreference : IRdpConnectorPreference, ISingletonDependency
+internal sealed class RdpConnectorPreference : IRdpConnectorPreference
 {
     private readonly ILogger<RdpConnectorPreference> _logger;
 

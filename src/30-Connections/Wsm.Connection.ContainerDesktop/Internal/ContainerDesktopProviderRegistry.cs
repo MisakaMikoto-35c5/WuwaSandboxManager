@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 
@@ -11,7 +10,7 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// provider. Because selection is data-driven, adding a better mechanism later is a
 /// new provider plus a recipe change - no caller changes.
 /// </summary>
-internal sealed class ContainerDesktopProviderRegistry : IContainerDesktopProviderRegistry, ISingletonDependency
+internal sealed class ContainerDesktopProviderRegistry : IContainerDesktopProviderRegistry
 {
     private readonly ILogger<ContainerDesktopProviderRegistry> _logger;
 

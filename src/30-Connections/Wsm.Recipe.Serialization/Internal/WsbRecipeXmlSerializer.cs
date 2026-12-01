@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Xml.Linq;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.ValueObjects;
 
 namespace Wsm.Recipe.Serialization.Internal;
@@ -12,8 +11,7 @@ namespace Wsm.Recipe.Serialization.Internal;
 /// tri-state flags) so the payload can be sent straight to the gRPC server or
 /// written to a file that <c>WindowsSandbox.exe</c> understands.
 /// </summary>
-[ExposeServices(typeof(ISandboxRecipeSerializer))]
-internal sealed class WsbRecipeXmlSerializer : ISandboxRecipeSerializer, ITransientDependency
+internal sealed class WsbRecipeXmlSerializer : ISandboxRecipeSerializer
 {
     public string Serialize(SandboxRecipe recipe)
     {

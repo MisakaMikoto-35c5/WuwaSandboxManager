@@ -1,4 +1,3 @@
-using Volo.Abp.DependencyInjection;
 using Wsm.Connection.RdpHost;
 using Wsm.Domain.ValueObjects;
 
@@ -9,8 +8,7 @@ namespace Wsm.Application.Internal;
 /// It lets the RDP connector's toolbar drive the sandbox lifecycle in-process:
 /// power on / restart start the instance, shutdown / force shut down stop it.
 /// </summary>
-[ExposeServices(typeof(IRdpSandboxControl))]
-internal sealed class SandboxManagerRdpControl : IRdpSandboxControl, ITransientDependency
+internal sealed class SandboxManagerRdpControl : IRdpSandboxControl
 {
     private readonly ISandboxManager _manager;
 

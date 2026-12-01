@@ -50,33 +50,38 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
 
 ---
 
-## 架构（ABP 模块化 · 一模块一程序集）
+## 架构（.NET DI · 一模块一程序集）
 
-仓库为 **Volo.Abp.Core 模块化单体**：每个程序集恰好一个 `AbpModule` 派生类，公共契约 `public`、
-实现 `internal`；`.slnx` 是**解决方案文件**按职责分层（组织用途）。共 **34 个程序集**
-（全部已实现；含可选连接器 `Wsm.Connection.RdpHost.{Ax,Wpf,WinUi}`、RAIL 客户端
-`Wsm.Connection.RailClient` 与备选套件 `Wsm.Connection.RemoteApp`）。命名空间根 **== 程序集名**
-（`Wsm.*`）；旧的 `WindowsSandboxManager.*` 命名空间已全部消除。
+仓库是**显式组合的模块化单体**：每个程序集通过一个 `AddXxx(this IServiceCollection)` 扩展暴露注册，
+程序集之间只引用公共契约（实现 `internal`）；**没有 ABP / Autofac / 约定扫描**，所有注册都直接落在
+`IServiceCollection` 上，可用于 Native AOT 与裁剪。`.slnx` 仍是按职责分层的解决方案文件。共 **41 个程序集**
+（含 Native AOT CLI `Wsm.Cli`、共享命令层 `Wsm.Cli.Core` 与 GUI 伴随进程 `Wsm.Cli.Gui`）。
+命名空间根 **== 程序集名**（`Wsm.*`）；旧的 `WindowsSandboxManager.*` 命名空间已全部消除。
+
+> 组合方式：每个程序集里有一个 `*ServiceCollectionExtensions`，例如 `services.AddHcsEngine()`、
+> `services.AddSandboxApplication()`；宿主只列出它需要的 `Add*`，依赖图由这些扩展显式串联。
+> 本地化改用 `Microsoft.Extensions.Localization` 的 `IStringLocalizer` + 内嵌 JSON（`Wsm.Localization`）。
 
 ```
 ┌────────────────────────────────────────────────────────────────────────┐
 │ 表示层 Presentation  /src/50-App/                                       │
-│   Wsm.Cli (CliModule, `wsm`)   Wsm.Ui.WinUI (WinUiModule, .resw/x:Uid)  │
-│   Wsm.Rdp.WinUI (WinUI3 连接器 / connector process)                     │
+│   Wsm.Cli (wsm, Native AOT)  Wsm.Cli.Core (命令实现)                    │
+│   Wsm.Cli.Gui (wsm-gui, WPF/RAIL/WinForms 伴随进程)                     │
+│   Wsm.Ui.WinUI (WinUI3 GUI)  Wsm.Rdp.WinUI (WinUI3 连接器进程)          │
 └──────────────┬────────────────────────────────┬────────────────────────┘
                │ ISandboxManager                │ IAppLocalizer / ResourceLoader
 ┌──────────────▼────────────────────────────────▼────────────────────────┐
 │ 应用层 Application  /src/00-Core/                                       │
-│   Wsm.Application (SandboxApplicationModule → ISandboxManager)         │
-│   Wsm.Application.EngineSelection (EngineSelectionModule → 默认 HCS)    │
+│   Wsm.Application (AddSandboxApplication → ISandboxManager)            │
+│   Wsm.Application.EngineSelection (AddEngineSelection → 默认 HCS)       │
 └──────────────┬──────────────────────────────────────────────────────────┘
                │ ISandboxEngine / ISandboxEngineRegistry
 ┌──────────────▼──────────────────────────────────────────────────────────┐
 │ 引擎层 Engines  /src/20-Engines/                                        │
-│   Wsm.Engine.Hcs (核心/默认)   Wsm.Engine.WindowsSandbox (核心/gRPC)     │
+│   Wsm.Engine.Hcs (核心/默认)   Wsm.Engine.WindowsSandbox (核心/UDK)      │
 │   Wsm.Engine.WindowsContainer (进程隔离容器 / process-isolated)          │
 └──────────────┬──────────────────────────────────────────────────────────┘
-               │ 能力模块（一模块一程序集）
+               │ 能力模块（一模块一程序集，各自 Add*）
 ┌──────────────▼──────────────────────────────────────────────────────────┐
 │ /src/10-Hcs/         Wsm.Hcs.Interop / Layout / Json.Sandbox /          │
 │                      Json.Container / Storage / Checkpoint /            │
@@ -85,13 +90,14 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
 │                      Wsm.Connection.RdpBase / RdpHost（契约+选择） /    │
 │                      .Ax（mstscax） / .Wpf / .WinUi（可选连接器） /     │
 │                      RailClient（WDAG 式 RAIL 客户端） / RemoteApp      │
-│                      （mstsc+rdp 备选套件） / Session / Legacy          │
+│                      （mstsc+rdp 备选套件） / Session / Legacy /        │
+│                      ContainerDesktop / Service.Contracts / Service.Client│
 │ /src/40-Host/        Wsm.Persistence / Wsm.Host.Environment / Elevation │
 │                      / Policy / Wsm.Localization                        │
 └──────────────┬──────────────────────────────────────────────────────────┘
                │
 ┌──────────────▼──────────────────────────────────────────────────────────┐
-│ 领域层 Domain  /src/00-Core/Wsm.Domain (SandboxDomainModule)            │
+│ 领域层 Domain  /src/00-Core/Wsm.Domain                                  │
 │   SandboxInstance(聚合根) · SandboxRecipe · StorageOptions ·            │
 │   Checkpoint · 值对象 · 领域事件                                        │
 └──────────────────────────────────────────────────────────────────────────┘
@@ -169,12 +175,29 @@ HCS 后端需要以管理员运行。
 dotnet build WindowsSandboxManager.slnx
 dotnet test  WindowsSandboxManager.slnx
 
-# CLI
+# CLI（开发时 JIT 运行）
 dotnet run --project src/50-App/Wsm.Cli -- env
 
 # WinUI3 GUI（HCS 需要管理员，可右键“以管理员身份运行”）
 dotnet run --project src/50-App/Wsm.Ui.WinUI
 ```
+
+### Native AOT
+
+`wsm` 是 **Native AOT** 可发布的 CLI（WinUI/WPF/WinForms 本身不支持 AOT，因此 GUI 宿主保持 JIT）。
+会话呈现与 `desktop-view` 这类需要 WinForms 的命令由伴随进程 `wsm-gui.exe` 承担；AOT 版 `wsm`
+在需要时自动启动它。把两个输出放在同一目录即可：
+
+```powershell
+dotnet publish src/50-App/Wsm.Cli -c Release -r win-x64 --self-contained true -o publish/wsm
+dotnet publish src/50-App/Wsm.Cli.Gui -c Release -r win-x64 --self-contained true -o publish/wsm-gui
+
+# 分发时复制到一起（wsm.exe 会先找同目录的 wsm-gui.exe）
+Copy-Item publish/wsm/wsm.exe publish/wsm-gui/
+```
+
+GitHub CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `windows-latest` 上构建、
+测试并发布 AOT CLI；artifact `wsm-win-x64-aot` 保留 **3 天**。
 
 ---
 
@@ -217,6 +240,11 @@ create 选项：
   --map "C:\host;C:\guest;rw"
   --logon "cmd.exe /c echo hi"
 ```
+
+> **AOT 与 GUI 命令**：AOT 版 `wsm connect` / `multiconnect` / `desktop-view` 会自动启动同目录的
+> `wsm-gui.exe`（WPF / mstscax / WinForms 不能 Native AOT）；`wsm-gui` 可以在开发时单独构建。
+> 其余命令（`env`、`list`、`create`、`start`、`host`、`stop`、`ip`、`exec`、`share`、`checkpoint`、
+> `image`、`multi`、`service`、`elevate`）在 AOT 进程内运行。
 
 > 旧 CLI 的 `wsm hcs` / `wsm layers` 诊断命令依赖已在 P8b 删除的旧
 > `Infrastructure/Hcs`，**未迁移**；层/存储布局现由 `Wsm.Hcs.Layout`、`Wsm.Hcs.Storage` 模块承担，

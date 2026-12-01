@@ -22,8 +22,6 @@
   <ItemGroup>
     <PackageReference Include="Grpc.AspNetCore" />
     <PackageReference Include="System.ServiceProcess.ServiceController" />
-    <PackageReference Include="Volo.Abp.Core" />
-    <PackageReference Include="Volo.Abp.Autofac" />
   </ItemGroup>
 
 </Project>

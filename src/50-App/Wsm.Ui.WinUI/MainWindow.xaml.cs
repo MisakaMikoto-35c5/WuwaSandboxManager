@@ -28,7 +28,7 @@ namespace Wsm.Ui.WinUI;
 /// primary lifecycle actions (Start/Connect, Disconnect, Stop); every
 /// configuration concern lives in the per-instance settings dialog, and the
 /// app-level settings dialog holds the language switch, engine routing and
-/// environment details. Services are resolved from the ABP container supplied by
+/// environment details. Services are resolved from the provider supplied by
 /// <see cref="App"/>.
 /// </summary>
 public sealed partial class MainWindow : Window

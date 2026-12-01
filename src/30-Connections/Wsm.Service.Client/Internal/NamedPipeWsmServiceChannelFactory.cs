@@ -1,7 +1,6 @@
 using System.IO.Pipes;
 using System.Security.Principal;
 using Grpc.Net.Client;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Service.Client.Internal;
 
@@ -12,7 +11,7 @@ namespace Wsm.Service.Client.Internal;
 /// <see cref="SocketsHttpHandler.ConnectCallback"/> dials the pipe instead of a
 /// TCP socket.
 /// </summary>
-internal sealed class NamedPipeWsmServiceChannelFactory : ISingletonDependency
+internal sealed class NamedPipeWsmServiceChannelFactory
 {
     /// <summary>The fixed control pipe exposed by the WSM agent service.</summary>
     public const string PipeName = "wsm-agent";

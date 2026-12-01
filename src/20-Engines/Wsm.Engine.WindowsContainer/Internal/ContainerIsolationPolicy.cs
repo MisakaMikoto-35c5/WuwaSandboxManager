@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Volo.Abp.DependencyInjection;
 using Wsm.Hcs.Layout;
 using Wsm.Hcs.Storage;
 
@@ -45,7 +44,7 @@ internal interface IHostOsInfoProvider
     HostOsInfo Read();
 }
 
-internal sealed class RegistryHostOsInfoProvider : IHostOsInfoProvider, ISingletonDependency
+internal sealed class RegistryHostOsInfoProvider : IHostOsInfoProvider
 {
     public HostOsInfo Read() => HostOsInfo.Read();
 }
@@ -57,7 +56,7 @@ internal interface IContainerImageCatalog
 }
 
 /// <summary>Scans the default and legacy image roots on disk.</summary>
-internal sealed class FileSystemContainerImageCatalog : IContainerImageCatalog, ISingletonDependency
+internal sealed class FileSystemContainerImageCatalog : IContainerImageCatalog
 {
     public IReadOnlyList<ContainerImageCandidate> FindCandidates() => ContainerImagePaths.FindImportedImages();
 }
@@ -69,8 +68,7 @@ internal sealed class FileSystemContainerImageCatalog : IContainerImageCatalog, 
 /// build/SKU (<see cref="ContainerImageMetadata"/>) and applies Microsoft's
 /// compatibility rule.
 /// </summary>
-[ExposeServices(typeof(IContainerIsolationPolicy))]
-internal sealed class ContainerIsolationPolicy : IContainerIsolationPolicy, ISingletonDependency
+internal sealed class ContainerIsolationPolicy : IContainerIsolationPolicy
 {
     /// <summary>An override the GUI and CLI set when an image is imported.</summary>
     internal const string ImageOverrideVariable = WindowsContainerEngineOptions.ImageOverrideVariable;

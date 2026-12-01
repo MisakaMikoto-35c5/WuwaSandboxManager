@@ -5,7 +5,7 @@ namespace Wsm.Ui.WinUI.Localization;
 /// <summary>
 /// Reads UI strings (the same <c>.resw</c> files the XAML <c>x:Uid</c> markup
 /// uses) for code and view models, and owns the active UI culture. Non-UI
-/// messages stay on ABP's <c>IStringLocalizer</c>; this covers presentation
+/// messages stay on <c>IStringLocalizer</c>; this covers presentation
 /// strings only.
 /// </summary>
 public interface IAppLocalizer

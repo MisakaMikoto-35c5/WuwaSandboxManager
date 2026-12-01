@@ -66,7 +66,7 @@ public sealed record SandboxManifest
     };
 
     /// <summary>Serializes this manifest to indented JSON.</summary>
-    public string ToJson() => JsonSerializer.Serialize(this, Options);
+    public string ToJson() => JsonSerializer.Serialize(this, PersistenceJsonContext.Default.SandboxManifest);
 
     /// <summary>Parses a manifest from JSON, returning <c>null</c> when invalid.</summary>
     public static SandboxManifest? FromJson(string json)
@@ -84,7 +84,7 @@ public sealed record SandboxManifest
                 return null;
             }
 
-            return document.RootElement.Deserialize<SandboxManifest>(Options);
+            return document.RootElement.Deserialize(PersistenceJsonContext.Default.SandboxManifest);
         }
         catch (Exception ex) when (ex is JsonException or SandboxValidationException)
         {
@@ -126,6 +126,4 @@ public sealed record SandboxManifest
             return null;
         }
     }
-
-    internal static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
 }

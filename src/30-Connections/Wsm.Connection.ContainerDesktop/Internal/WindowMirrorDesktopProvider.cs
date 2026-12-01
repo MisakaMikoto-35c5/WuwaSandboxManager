@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -26,7 +25,7 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// <c>session-run.ps1</c> to enter the container session when no writer is running.
 /// </summary>
 internal sealed class WindowMirrorDesktopProvider
-    : IContainerDesktopProvider, IContainerDesktopRootStop, ISingletonDependency
+    : IContainerDesktopProvider, IContainerDesktopRootStop
 {
     /// <summary>Magic of the mirror file: <c>'WSMM'</c>. See <see cref="ContainerDesktopMirror"/>.</summary>
     private const int FrameOffset = ContainerDesktopMirror.PixelOffset;

@@ -49,6 +49,8 @@
   </Folder>
   <Folder Name="/src/50-App/">
     <Project Path="src/50-App/Wsm.Cli/Wsm.Cli.csproj" />
+    <Project Path="src/50-App/Wsm.Cli.Core/Wsm.Cli.Core.csproj" />
+    <Project Path="src/50-App/Wsm.Cli.Gui/Wsm.Cli.Gui.csproj" />
     <Project Path="src/50-App/Wsm.Ui.WinUI/Wsm.Ui.WinUI.csproj">
       <Platform Project="x64" />
     </Project>

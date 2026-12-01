@@ -1,11 +1,8 @@
 using System.Security.Principal;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Interop.Internal;
-
-[ExposeServices(typeof(ICmsClient))]
-internal sealed class CmsClient : ICmsClient, ISingletonDependency
+internal sealed class CmsClient : ICmsClient
 {
     private readonly ICmsNativeApi _native;
 

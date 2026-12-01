@@ -1,6 +1,5 @@
 using System.Globalization;
 using Microsoft.Windows.ApplicationModel.Resources;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Ui.WinUI.Localization;
 
@@ -17,8 +16,7 @@ namespace Wsm.Ui.WinUI.Localization;
 /// the app's own PRI file. It always reads the effective
 /// <see cref="CultureInfo.CurrentUICulture"/>.
 /// </remarks>
-[ExposeServices(typeof(IAppLocalizer))]
-internal sealed class AppLocalizer : IAppLocalizer, ISingletonDependency
+internal sealed class AppLocalizer : IAppLocalizer
 {
     private const string ResourceSubtreeName = "Resources";
 

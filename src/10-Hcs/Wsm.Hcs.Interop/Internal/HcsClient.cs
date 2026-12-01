@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
-using Volo.Abp.DependencyInjection;
+using Wsm.Domain;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Interop.Internal;
@@ -33,8 +33,7 @@ internal sealed class HcsComputeSystem : SafeHandleZeroOrMinusOneIsInvalid
 /// Default <see cref="IHcsClient"/>: drives <c>computecore.dll</c> with the
 /// operation based API and is the foundation of the HCS sandbox engine.
 /// </summary>
-[ExposeServices(typeof(IHcsClient))]
-internal sealed class HcsClient : IHcsClient, ISingletonDependency
+internal sealed class HcsClient : IHcsClient
 {
     private readonly Func<string, HcsComputeSystem>? _openForTermination;
     private readonly Action<HcsComputeSystem, HcsOperation>? _terminate;
@@ -301,7 +300,7 @@ internal sealed class HcsClient : IHcsClient, ISingletonDependency
             parameters["User"] = user;
         }
 
-        return JsonSerializer.Serialize(parameters);
+        return JsonTree.Serialize(parameters);
     }
 
     /// <summary>Reads a stdio pipe to EOF and closes the host-side handle.</summary>

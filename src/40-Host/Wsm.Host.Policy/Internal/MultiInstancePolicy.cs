@@ -1,5 +1,4 @@
 using Microsoft.Win32;
-using Volo.Abp.DependencyInjection;
 using Wsm.Host.Elevation;
 
 namespace Wsm.Host.Policy.Internal;
@@ -10,8 +9,7 @@ namespace Wsm.Host.Policy.Internal;
 /// an internal branch. This is a deliberate, reversible, machine-wide change and
 /// is never applied automatically.
 /// </summary>
-[ExposeServices(typeof(IMultiInstancePolicy))]
-internal sealed class MultiInstancePolicy : IMultiInstancePolicy, ISingletonDependency
+internal sealed class MultiInstancePolicy : IMultiInstancePolicy
 {
     private const string VersionKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion";
     private const string BuildBranchValue = "BuildBranch";

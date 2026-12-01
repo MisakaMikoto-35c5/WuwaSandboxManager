@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Storage.Internal;
@@ -11,8 +10,7 @@ namespace Wsm.Hcs.Storage.Internal;
 /// <see cref="VhdxParentLocator"/>. The HCS engine that consumes the disk still
 /// requires an elevated process.
 /// </summary>
-[ExposeServices(typeof(IVirtualDiskFactory))]
-internal sealed class VirtualDiskFactory : IVirtualDiskFactory, ISingletonDependency
+internal sealed class VirtualDiskFactory : IVirtualDiskFactory
 {
     /// <summary>
     /// The maximum size Windows Sandbox encodes in its own blank

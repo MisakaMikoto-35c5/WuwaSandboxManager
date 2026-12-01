@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Connection.RdpHost;
 using Wsm.Domain.ValueObjects;
 
@@ -14,8 +13,7 @@ namespace Wsm.Connection.RdpHost.WinUi.Internal;
 /// the user closes the WinUI window. <see cref="CloseAll"/> ends every live
 /// connector process.
 /// </summary>
-[ExposeServices(typeof(IRdpConnectorHost))]
-internal sealed class WinUiRdpConnectorHost : IRdpConnectorHost, ISingletonDependency
+internal sealed class WinUiRdpConnectorHost : IRdpConnectorHost
 {
     private readonly ILogger<WinUiRdpConnectorHost> _logger;
 

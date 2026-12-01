@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Host.Environment;
@@ -18,8 +17,7 @@ namespace Wsm.Connection.Legacy.Internal;
 /// have a running instance must not treat this as a reconnect.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(ILegacySandboxLauncher))]
-internal sealed class LegacySandboxLauncher : ILegacySandboxLauncher, ISingletonDependency
+internal sealed class LegacySandboxLauncher : ILegacySandboxLauncher
 {
     private readonly ISandboxEnvironment _environment;
     private readonly ISandboxRecipeSerializer _serializer;

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Host.Elevation;
 
 namespace Wsm.Service.Client.Internal;
@@ -11,8 +10,7 @@ namespace Wsm.Service.Client.Internal;
 /// answers. The spawned agent is a normal child process of the caller's session
 /// and keeps running (holding its VMs) after the client exits.
 /// </summary>
-[ExposeServices(typeof(IStandaloneAgentStarter))]
-internal sealed class StandaloneAgentStarter : IStandaloneAgentStarter, ISingletonDependency
+internal sealed class StandaloneAgentStarter : IStandaloneAgentStarter
 {
     private readonly IElevationService _elevation;
     private readonly ILogger<StandaloneAgentStarter> _logger;

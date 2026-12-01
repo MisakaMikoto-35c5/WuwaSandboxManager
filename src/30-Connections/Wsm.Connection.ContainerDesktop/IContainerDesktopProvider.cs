@@ -23,8 +23,8 @@ public sealed record ContainerDesktopRequest(
 /// resolves a provider from the sandbox's manifest, and a better mechanism can be
 /// added (or swapped in) without touching callers.
 /// <para>
-/// Implementations are registered through ABP (implement
-/// <c>ISingletonDependency</c>) and picked by
+/// Implementations are registered explicitly by
+/// <c>AddContainerDesktop</c> and picked by
 /// <see cref="IContainerDesktopProviderRegistry"/>.
 /// </para>
 /// </summary>

@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Connection.ContainerDesktop.Internal;
 
@@ -22,7 +21,7 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// exactly right when the CLI runs in the user's own session.
 /// </para>
 /// </summary>
-internal sealed class SessionProcessLauncher : ISessionProcessLauncher, ISingletonDependency
+internal sealed class SessionProcessLauncher : ISessionProcessLauncher
 {
     private static readonly IntPtr InvalidHandleValue = new(-1);
     private const uint TokenAssignPrimary = 0x0001;

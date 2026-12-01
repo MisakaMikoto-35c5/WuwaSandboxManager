@@ -4,7 +4,6 @@ using System.Reflection;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -18,7 +17,7 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// window in the interactive session. One frame = the whole desktop, so it copies
 /// whole frames; it needs no image change. See doc sections 13-14.
 /// </summary>
-internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IContainerDesktopRootStop, ISingletonDependency
+internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IContainerDesktopRootStop
 {
     private const string AgentResourceName =
         "Wsm.Connection.ContainerDesktop.Agent.container-desktop-agent.ps1";

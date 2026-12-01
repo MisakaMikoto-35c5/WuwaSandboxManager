@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Volo.Abp.DependencyInjection;
+using Wsm.Domain;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Network.Internal;
@@ -11,8 +11,7 @@ namespace Wsm.Hcs.Network.Internal;
 /// <c>HNS</c> owns the container's network namespace, so the caller addresses it
 /// by compute-system id.
 /// </summary>
-[ExposeServices(typeof(IHnsNetworkService))]
-internal sealed class HnsNetworkService : IHnsNetworkService, ISingletonDependency
+internal sealed class HnsNetworkService : IHnsNetworkService
 {
     private const string NetworksPath = "/networks/";
     private const string EndpointsPath = "/endpoints/";
@@ -69,7 +68,7 @@ internal sealed class HnsNetworkService : IHnsNetworkService, ISingletonDependen
 
     private static string CreateFallbackNatNetwork()
     {
-        var request = JsonSerializer.Serialize(new Dictionary<string, object?>
+        var request = JsonTree.Serialize(new Dictionary<string, object?>
         {
             ["Name"] = FallbackNetworkName,
             ["Type"] = "NAT",
@@ -108,7 +107,7 @@ internal sealed class HnsNetworkService : IHnsNetworkService, ISingletonDependen
             request["Name"] = name;
         }
 
-        var output = Call("POST", EndpointsPath, JsonSerializer.Serialize(request));
+        var output = Call("POST", EndpointsPath, JsonTree.Serialize(request));
 
         var id = ReadId(output)
             ?? throw new SandboxBackendException(
@@ -204,7 +203,7 @@ internal sealed class HnsNetworkService : IHnsNetworkService, ISingletonDependen
         }
 
         // The dispatcher expects the older { Type, Data: { Id } } shape.
-        var request = JsonSerializer.Serialize(new Dictionary<string, object?>
+        var request = JsonTree.Serialize(new Dictionary<string, object?>
         {
             ["Type"] = "Endpoint",
             ["Data"] = new Dictionary<string, object?> { ["Id"] = endpointId },

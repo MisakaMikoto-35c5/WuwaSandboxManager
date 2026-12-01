@@ -196,8 +196,9 @@ dotnet publish src/50-App/Wsm.Cli.Gui -c Release -r win-x64 --self-contained tru
 Copy-Item publish/wsm/wsm.exe publish/wsm-gui/
 ```
 
-GitHub CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `windows-latest` 上构建、
-测试并发布 AOT CLI；artifact `wsm-win-x64-aot` 保留 **3 天**。
+GitHub CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `windows-latest` 上构建
+并发布 AOT CLI；artifact `wsm-win-x64-aot` 保留 **3 天**。CI 不运行单元测试（测试需要 WinUI/Windows
+App SDK 交互式环境，由开发者本地执行）。
 
 ---
 

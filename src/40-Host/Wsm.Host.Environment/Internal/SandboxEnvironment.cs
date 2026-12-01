@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text;
-using Volo.Abp.DependencyInjection;
 using Wsm.Host.Elevation;
 using Wsm.Host.Policy;
 
@@ -15,8 +14,7 @@ namespace Wsm.Host.Environment.Internal;
 /// control-plane pipe name. The multi-instance policy itself is delegated to
 /// <see cref="IMultiInstancePolicy"/>.
 /// </summary>
-[ExposeServices(typeof(ISandboxEnvironment))]
-internal sealed class SandboxEnvironment : ISandboxEnvironment, ISingletonDependency
+internal sealed class SandboxEnvironment : ISandboxEnvironment
 {
     private const string SystemDirectoryRelativeExe = "WindowsSandbox.exe";
     private const string RemoteSessionAlias = "WindowsSandboxRemoteSession.exe";

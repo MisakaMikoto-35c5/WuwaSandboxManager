@@ -51,6 +51,25 @@ public sealed class SandboxManagerTests
     }
 
     [Fact]
+    public async Task Update_preserves_identity_engine_and_creation_time()
+    {
+        var repository = new InMemoryRepository();
+        var manager = Manager(repository, new StubEngine());
+        var created = await manager.CreateAsync("Box", SandboxRecipe.Default, SandboxEngineKind.WindowsSandbox);
+        var recipe = SandboxRecipe.Default with { RailMode = true, RailProgram = @"C:\Windows\notepad.exe" };
+
+        var updated = await manager.UpdateAsync(created.Id, "Edited", recipe);
+
+        Assert.Equal(created.Id, updated.Id);
+        Assert.Equal(created.CreatedUtc, updated.CreatedUtc);
+        Assert.Equal(SandboxEngineKind.WindowsSandbox, updated.Engine);
+        Assert.Equal("Edited", updated.Name);
+        Assert.Equal("Edited", updated.Recipe.Name.Value);
+        Assert.True(updated.Recipe.RailMode);
+        Assert.Equal(@"C:\Windows\notepad.exe", updated.Recipe.RailProgram);
+    }
+
+    [Fact]
     public async Task Start_passes_the_instance_engine_as_the_preferred_engine()
     {
         var repository = new InMemoryRepository();
@@ -194,6 +213,30 @@ public sealed class SandboxManagerTests
 
         Assert.Equal(SandboxState.Running, listed.State);
         Assert.NotNull(listed.Runtime);
+    }
+
+    [Theory]
+    [InlineData(RdpTransportKind.NamedPipe)]
+    [InlineData(RdpTransportKind.Tcp)]
+    public async Task List_reconciliation_passes_the_recipe_transport_to_the_engine(RdpTransportKind transport)
+    {
+        var repository = new InMemoryRepository();
+        var engine = new StubEngine();
+        var manager = Manager(repository, engine);
+        var created = await manager.CreateAsync(
+            "Box", SandboxRecipe.Default with { Transport = transport });
+
+        engine.RunningToReport.Add(SandboxInstanceId.From(created.Id));
+        engine.RuntimeToReport = new SandboxRuntimeInfo
+        {
+            SandboxId = SandboxInstanceId.From(created.Id),
+            VmId = created.Id,
+            Transport = transport,
+        };
+
+        await manager.ListAsync();
+
+        Assert.Equal(transport, engine.LastRuntimeTransport);
     }
 
     [Fact]
@@ -958,7 +1001,7 @@ public sealed class SandboxManagerTests
     private static SandboxManager Manager(ISandboxInstanceRepository repository, ISandboxEngine engine)
     {
         var selector = new EngineSelector(new SandboxEngineRegistry(new ISandboxEngine[] { engine }));
-        return new SandboxManager(repository, selector, new StubSessionLauncher(), NullLogger<SandboxManager>.Instance);
+        return new SandboxManager(repository, selector, new ISessionLauncher[] { new StubSessionLauncher() }, NullLogger<SandboxManager>.Instance);
     }
 
     private static SandboxManager Manager(
@@ -967,7 +1010,7 @@ public sealed class SandboxManagerTests
         ISessionLauncher sessionLauncher)
     {
         var selector = new EngineSelector(new SandboxEngineRegistry(new ISandboxEngine[] { engine }));
-        return new SandboxManager(repository, selector, sessionLauncher, NullLogger<SandboxManager>.Instance);
+        return new SandboxManager(repository, selector, new ISessionLauncher[] { sessionLauncher }, NullLogger<SandboxManager>.Instance);
     }
 
     private sealed class StubSessionLauncher : ISessionLauncher
@@ -1097,8 +1140,19 @@ public sealed class SandboxManagerTests
         /// <summary>What the cross-process probe (<see cref="GetRuntimeAsync"/>) reports.</summary>
         public SandboxRuntimeInfo? RuntimeToReport { get; set; }
 
+        public RdpTransportKind? LastRuntimeTransport { get; private set; }
+
         public Task<SandboxRuntimeInfo?> GetRuntimeAsync(SandboxInstanceId id, CancellationToken cancellationToken = default)
             => Task.FromResult(RuntimeToReport);
+
+        public Task<SandboxRuntimeInfo?> GetRuntimeAsync(
+            SandboxInstanceId id,
+            RdpTransportKind transport,
+            CancellationToken cancellationToken = default)
+        {
+            LastRuntimeTransport = transport;
+            return Task.FromResult(RuntimeToReport);
+        }
 
         public Task<SandboxCheckpoint> SaveCheckpointAsync(
             SandboxInstanceId id,

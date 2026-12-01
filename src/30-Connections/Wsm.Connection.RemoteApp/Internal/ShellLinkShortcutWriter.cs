@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Connection.RemoteApp.Internal;
 
@@ -11,8 +10,7 @@ namespace Wsm.Connection.RemoteApp.Internal;
 /// <c>connect &lt;id&gt; --remoteapp --program "&lt;program&gt;"
 /// [--program-args "&lt;args&gt;"] --quiet</c>.
 /// </summary>
-[ExposeServices(typeof(IRemoteAppShortcutWriter))]
-internal sealed class ShellLinkShortcutWriter : IRemoteAppShortcutWriter, ISingletonDependency
+internal sealed class ShellLinkShortcutWriter : IRemoteAppShortcutWriter
 {
     public void Create(RemoteAppShortcutRequest request)
     {

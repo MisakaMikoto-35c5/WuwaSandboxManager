@@ -1,6 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Volo.Abp;
-using Volo.Abp.Modularity;
 using Wsm.Connection.ContainerDesktop;
 using Wsm.Domain.ValueObjects;
 using Wsm.Recipe.Serialization;
@@ -8,31 +6,12 @@ using Xunit;
 
 namespace Wsm.Tests.Recipe;
 
-/// <summary>
-/// Test-only startup module that boots the .wsb recipe serialization module so
-/// the tests can exercise the module-resolved <see cref="ISandboxRecipeSerializer"/>
-/// contract rather than constructing the internal implementation directly.
-/// </summary>
-[DependsOn(typeof(WsbRecipeSerializationModule))]
-public sealed class RecipeTestModule : AbpModule
-{
-}
-
 public class WsbRecipeSerializerTests
 {
     private static async Task WithSerializerAsync(Func<ISandboxRecipeSerializer, Task> test)
     {
-        using var app = await AbpApplicationFactory.CreateAsync<RecipeTestModule>();
-        await app.InitializeAsync();
-
-        try
-        {
-            await test(app.ServiceProvider.GetRequiredService<ISandboxRecipeSerializer>());
-        }
-        finally
-        {
-            await app.ShutdownAsync();
-        }
+        using var provider = TestServices.Build(services => services.AddRecipeSerialization());
+        await test(provider.GetRequiredService<ISandboxRecipeSerializer>());
     }
 
     [Fact]

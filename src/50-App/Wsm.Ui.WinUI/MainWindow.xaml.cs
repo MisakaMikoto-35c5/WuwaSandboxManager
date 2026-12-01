@@ -28,7 +28,7 @@ namespace Wsm.Ui.WinUI;
 /// primary lifecycle actions (Start/Connect, Disconnect, Stop); every
 /// configuration concern lives in the per-instance settings dialog, and the
 /// app-level settings dialog holds the language switch, engine routing and
-/// environment details. Services are resolved from the ABP container supplied by
+/// environment details. Services are resolved from the provider supplied by
 /// <see cref="App"/>.
 /// </summary>
 public sealed partial class MainWindow : Window
@@ -188,6 +188,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainWindow));
             ViewModel.Status = ex.Message;
             return;
         }
@@ -227,6 +228,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainWindow));
             ViewModel.Status = ex.Message;
         }
     }
@@ -343,7 +345,7 @@ public sealed partial class MainWindow : Window
         {
             if (ViewModel.Selected is { } vm)
             {
-                await vm.SaveCommand.ExecuteAsync(null);
+                args.Cancel = !await vm.SaveFromDialogAsync();
             }
         }
         finally
@@ -352,11 +354,67 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private void OnMultiSelectToggleClick(object sender, RoutedEventArgs e)
+    {
+        var active = ViewModel.Selected ?? InstanceList.SelectedItems.OfType<SandboxInstanceViewModel>().FirstOrDefault();
+        ViewModel.IsMultiSelectMode = !ViewModel.IsMultiSelectMode;
+        InstanceList.SelectionMode = ViewModel.IsMultiSelectMode ? ListViewSelectionMode.Multiple : ListViewSelectionMode.Single;
+        InstanceList.IsMultiSelectCheckBoxEnabled = ViewModel.IsMultiSelectMode;
+        if (!ViewModel.IsMultiSelectMode && active is not null)
+        {
+            InstanceList.SelectedItem = active;
+            ViewModel.Selected = active;
+        }
+
+        MultiSelectToggleButton.Content = ViewModel.IsMultiSelectMode
+            ? _localizer["DoneSelectingButton.Content"]
+            : _localizer["SelectInstancesButton.Content"];
+        SynchronizeInstanceSelection([]);
+    }
+
+    private void OnInstanceSelectionChanged(object sender, SelectionChangedEventArgs e)
+        => SynchronizeInstanceSelection(e.AddedItems);
+
+    private void SynchronizeInstanceSelection(IEnumerable<object> addedItems)
+    {
+        var selected = InstanceList.SelectedItems.Cast<SandboxInstanceViewModel>().ToArray();
+        ViewModel.UpdateSelectedInstances(selected);
+        if (selected.Length == 0)
+        {
+            ViewModel.Selected = null;
+        }
+        else if (ViewModel.Selected is null || !InstanceList.SelectedItems.Contains(ViewModel.Selected))
+        {
+            ViewModel.Selected = addedItems.OfType<SandboxInstanceViewModel>().LastOrDefault()
+                ?? selected[^1];
+        }
+    }
+
+    private async void OnDeleteSelectedClick(object sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.CanDeleteSelected)
+        {
+            return;
+        }
+
+        ConfirmDeleteDialog.Title = _localizer["ConfirmBatchDeleteDialog.Title"];
+        ConfirmDeleteBody.Text = _localizer.Get("ConfirmBatchDeleteBody.Text", ViewModel.SelectedCount);
+        ConfirmDeleteDialog.XamlRoot = Root.XamlRoot;
+        ConfirmDeleteDialog.DataContext = ViewModel;
+        var result = await ConfirmDeleteDialog.ShowAsync();
+        if (result == ContentDialogResult.Primary && ViewModel.CanDeleteSelected)
+        {
+            await ViewModel.DeleteSelectedAsync();
+        }
+    }
+
     private async void OnDeleteInstanceClick(object sender, RoutedEventArgs e)
     {
         // Close the settings dialog first: only one ContentDialog may be open.
         InstanceSettingsDialog.Hide();
 
+        ConfirmDeleteDialog.Title = _localizer["ConfirmDeleteDialog.Title"];
+        ConfirmDeleteBody.Text = _localizer["ConfirmDeleteBody.Text"];
         ConfirmDeleteDialog.XamlRoot = Root.XamlRoot;
         ConfirmDeleteDialog.DataContext = ViewModel;
         var result = await ConfirmDeleteDialog.ShowAsync();
@@ -394,6 +452,7 @@ public sealed partial class MainWindow : Window
         {
             // Keep the dialog open so the message stays visible.
             args.Cancel = true;
+            GuiErrorLog.Write(ex, nameof(MainWindow));
             ViewModel.Status = ex.Message;
         }
     }
@@ -463,6 +522,7 @@ public sealed partial class MainWindow : Window
         {
             // Keep the dialog open so the message stays visible.
             args.Cancel = true;
+            GuiErrorLog.Write(ex, nameof(MainWindow));
             ViewModel.Status = ex.Message;
         }
     }
@@ -491,6 +551,7 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(MainWindow));
             ViewModel.Status = ex.Message;
         }
     }

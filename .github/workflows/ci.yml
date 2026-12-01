@@ -1,0 +1,65 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build-test-publish:
+    name: Build, test and publish Native AOT CLI
+    runs-on: windows-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore
+        run: dotnet restore WindowsSandboxManager.slnx
+
+      - name: Build
+        run: dotnet build WindowsSandboxManager.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test WindowsSandboxManager.slnx -c Release --no-build --logger "trx;LogFileName=test-results.trx"
+
+      - name: Publish AOT CLI (wsm.exe)
+        run: >
+          dotnet publish src/50-App/Wsm.Cli/Wsm.Cli.csproj
+          -c Release -r win-x64 --self-contained true
+          -o artifacts/wsm
+
+      - name: Publish GUI companion (wsm-gui.exe)
+        run: >
+          dotnet publish src/50-App/Wsm.Cli.Gui/Wsm.Cli.Gui.csproj
+          -c Release -r win-x64 --self-contained true
+          -o artifacts/wsm-gui
+
+      - name: Stage artifact
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/wsm-aot | Out-Null
+          Copy-Item artifacts/wsm/wsm.exe artifacts/wsm-aot/
+          Copy-Item artifacts/wsm-gui/* artifacts/wsm-aot/ -Recurse
+
+      - name: Upload AOT artifact (retained 3 days)
+        uses: actions/upload-artifact@v4
+        with:
+          name: wsm-win-x64-aot
+          path: artifacts/wsm-aot
+          retention-days: 3
+          if-no-files-found: error

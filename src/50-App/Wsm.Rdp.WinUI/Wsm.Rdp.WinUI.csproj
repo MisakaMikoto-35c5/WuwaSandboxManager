@@ -33,9 +33,6 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
-    <PackageReference Include="Volo.Abp.Core" />
-    <PackageReference Include="Volo.Abp.Autofac" />
-    <PackageReference Include="Volo.Abp.Localization" />
   </ItemGroup>
 
   <ItemGroup>

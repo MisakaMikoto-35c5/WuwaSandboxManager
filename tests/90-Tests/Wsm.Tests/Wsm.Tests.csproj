@@ -42,6 +42,8 @@
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.Session\Wsm.Connection.Session.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Connection.ContainerDesktop\Wsm.Connection.ContainerDesktop.csproj" />
     <ProjectReference Include="..\..\..\src\50-App\Wsm.Cli\Wsm.Cli.csproj" />
+    <ProjectReference Include="..\..\..\src\50-App\Wsm.Cli.Core\Wsm.Cli.Core.csproj" />
+    <ProjectReference Include="..\..\..\src\50-App\Wsm.Cli.Gui\Wsm.Cli.Gui.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.SandboxServer.Client\Wsm.SandboxServer.Client.csproj" />
     <ProjectReference Include="..\..\..\src\30-Connections\Wsm.Service.Client\Wsm.Service.Client.csproj" />
     <ProjectReference Include="..\..\..\src\40-Host\Wsm.Service.Host\Wsm.Service.Host.csproj" />
@@ -57,8 +59,6 @@
     <PackageReference Include="Microsoft.NET.Test.Sdk" />
     <PackageReference Include="xunit" />
     <PackageReference Include="xunit.runner.visualstudio" />
-    <PackageReference Include="Volo.Abp.Core" />
-    <PackageReference Include="Volo.Abp.Autofac" />
   </ItemGroup>
 
 </Project>

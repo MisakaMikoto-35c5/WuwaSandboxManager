@@ -32,9 +32,8 @@ public sealed record RdpSessionRequest
     /// <summary>
     /// The guest's TCP address (IPv4) to connect to instead of the named pipe.
     /// When set, the control connects over ordinary TCP RDP and the RDPBASE
-    /// endpoint is never acquired. TCP is the multi-session-safe transport:
-    /// the named pipe arbitrates a single interactive session across all
-    /// sandboxes on the host.
+    /// endpoint is never acquired. CMS guests also release the legacy host
+    /// session-arbitration slot after logon (see <see cref="ReleaseContainerSessionAfterLogon"/>).
     /// </summary>
     public string? ServerAddress { get; init; }
 
@@ -68,6 +67,9 @@ public sealed record RdpSessionRequest
     public string UserName { get; init; } = string.Empty;
 
     public string Password { get; init; } = string.Empty;
+
+    /// <summary>Releases the CMS container session arbitration slot after a TCP desktop logs on.</summary>
+    public bool ReleaseContainerSessionAfterLogon { get; init; }
 
     public SandboxRedirections Redirections { get; init; } = SandboxRedirections.Default;
 }

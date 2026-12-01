@@ -1,4 +1,6 @@
+using System.Runtime.ExceptionServices;
 using Wsm.Domain;
+using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Persistence;
 using Xunit;
@@ -92,6 +94,45 @@ public sealed class SandboxManifestTests
         Assert.NotNull(parsed);
         Assert.Equal(SandboxEngineKind.WindowsSandbox, parsed!.Engine);
     }
+
+    [Fact]
+    public void Invalid_legacy_memory_returns_null_without_a_first_chance_validation_exception()
+    {
+        const string json = """
+            {
+              "Schema": "wsm.sandbox/2",
+              "Id": "2b9526c0-92d1-4d1b-91f4-2baf26f24e6c",
+              "Name": "Legacy",
+              "Recipe": { "Memory": { "MemoryMb": 1024 } }
+            }
+            """;
+        var threadId = Environment.CurrentManagedThreadId;
+        var observed = 0;
+        EventHandler<FirstChanceExceptionEventArgs> handler = (_, args) =>
+        {
+            if (Environment.CurrentManagedThreadId == threadId && args.Exception is SandboxValidationException)
+            {
+                observed++;
+            }
+        };
+        AppDomain.CurrentDomain.FirstChanceException += handler;
+
+        try
+        {
+            Assert.Null(SandboxManifest.FromJson(json));
+            Assert.Equal(0, observed);
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.FirstChanceException -= handler;
+        }
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("{\"Recipe\":{\"Memory\":{\"MemoryMb\":\"1024\"}}}")]
+    public void Malformed_memory_shapes_return_null(string json)
+        => Assert.Null(SandboxManifest.FromJson(json));
 
     [Fact]
     public void TryReadFile_returns_null_for_a_missing_file()

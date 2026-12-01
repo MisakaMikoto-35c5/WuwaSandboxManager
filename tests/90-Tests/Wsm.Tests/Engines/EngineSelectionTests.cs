@@ -1,5 +1,4 @@
 using Microsoft.Extensions.DependencyInjection;
-using Volo.Abp;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Application;
@@ -7,6 +6,9 @@ using Wsm.Application.EngineSelection;
 using Wsm.Application.EngineSelection.Internal;
 using Wsm.Engines.Abstractions;
 using Wsm.Engines.Abstractions.Internal;
+using Wsm.Engine.Hcs;
+using Wsm.Engine.WindowsContainer;
+using Wsm.Engine.WindowsSandbox;
 using Wsm.Hcs.Json.Container;
 using Wsm.Hcs.Network;
 using Wsm.Hcs.Process;
@@ -24,40 +26,38 @@ namespace Wsm.Tests.Engines;
 public sealed class EngineSelectionTests
 {
     [Fact]
-    public async Task All_three_engines_register_and_are_enumerable()
+    public void All_three_engines_register_and_are_enumerable()
     {
-        using var app = await AbpApplicationFactory.CreateAsync<EnginesTestModule>();
-        await app.InitializeAsync();
-
-        try
+        using var provider = TestServices.Build(services =>
         {
-            var engines = app.ServiceProvider.GetServices<ISandboxEngine>().ToArray();
+            services.AddSandboxApplication();
+            services.AddHcsEngine();
+            services.AddWindowsSandboxEngine();
+            services.AddWindowsContainerEngine();
+        });
 
-            Assert.Equal(3, engines.Length);
-            Assert.Contains(engines, engine => engine.Kind == SandboxEngineKind.HcsSandbox);
-            Assert.Contains(engines, engine => engine.Kind == SandboxEngineKind.WindowsSandbox);
+        var engines = provider.GetServices<ISandboxEngine>().ToArray();
 
-            // The Windows Container engine registers and, like the HCS engine,
-            // is available exactly when the process is elevated (it drives HCS).
-            var container = Assert.Single(engines, engine => engine.Kind == SandboxEngineKind.WindowsContainer);
-            var elevation = app.ServiceProvider.GetRequiredService<IElevationService>();
-            Assert.Equal(elevation.IsElevated, container.IsAvailable);
+        Assert.Equal(3, engines.Length);
+        Assert.Contains(engines, engine => engine.Kind == SandboxEngineKind.HcsSandbox);
+        Assert.Contains(engines, engine => engine.Kind == SandboxEngineKind.WindowsSandbox);
 
-            // The registry fast-fails on duplicate kinds, so resolving it proves
-            // the engines are distinct.
-            Assert.NotNull(app.ServiceProvider.GetRequiredService<ISandboxEngineRegistry>());
-            Assert.NotNull(app.ServiceProvider.GetRequiredService<ISandboxEngineSelector>());
-            Assert.NotNull(app.ServiceProvider.GetRequiredService<ISandboxManager>());
+        // The Windows Container engine registers and, like the HCS engine,
+        // is available exactly when the process is elevated (it drives HCS).
+        var container = Assert.Single(engines, engine => engine.Kind == SandboxEngineKind.WindowsContainer);
+        var elevation = provider.GetRequiredService<IElevationService>();
+        Assert.Equal(elevation.IsElevated, container.IsAvailable);
 
-            // The reserved capability modules register by convention and resolve.
-            Assert.NotNull(app.ServiceProvider.GetRequiredService<IContainerJsonBuilder>());
-            Assert.NotNull(app.ServiceProvider.GetRequiredService<IComputeProcessExecutor>());
-            Assert.NotNull(app.ServiceProvider.GetRequiredService<IHnsNetworkService>());
-        }
-        finally
-        {
-            await app.ShutdownAsync();
-        }
+        // The registry fast-fails on duplicate kinds, so resolving it proves
+        // the engines are distinct.
+        Assert.NotNull(provider.GetRequiredService<ISandboxEngineRegistry>());
+        Assert.NotNull(provider.GetRequiredService<ISandboxEngineSelector>());
+        Assert.NotNull(provider.GetRequiredService<ISandboxManager>());
+
+        // The capability modules are registered explicitly and resolve.
+        Assert.NotNull(provider.GetRequiredService<IContainerJsonBuilder>());
+        Assert.NotNull(provider.GetRequiredService<IComputeProcessExecutor>());
+        Assert.NotNull(provider.GetRequiredService<IHnsNetworkService>());
     }
 
     [Fact]

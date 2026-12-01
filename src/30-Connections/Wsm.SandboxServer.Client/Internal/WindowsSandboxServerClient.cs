@@ -1,7 +1,6 @@
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Host.Environment;
@@ -14,8 +13,7 @@ namespace Wsm.SandboxServer.Client.Internal;
 /// service over the control named pipe and maps the server's HRESULT replies to
 /// domain exceptions.
 /// </summary>
-[ExposeServices(typeof(ISandboxServerClient))]
-internal sealed class WindowsSandboxServerClient : ISandboxServerClient, ISingletonDependency
+internal sealed class WindowsSandboxServerClient : ISandboxServerClient
 {
     public const int CoEAppSingleUse = unchecked((int)0x800401F6);
     public const int ENotFound = unchecked((int)0x80070490);

@@ -1,6 +1,6 @@
 // RDPBASE is a factory/product pair: one operation creates the named-pipe
 // connector, and a separate operation connects it to a pipe. Two interfaces are
-// therefore needed. The factory is the ABP-registered singleton; the connector
+// therefore needed. The factory is the DI-registered singleton; the connector
 // itself stays internal and is produced by the factory, so the public surface
 // remains minimal.
 

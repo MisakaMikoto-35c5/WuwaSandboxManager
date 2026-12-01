@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -46,8 +45,7 @@ namespace Wsm.Engine.Hcs;
 /// Runtime folder mapping is not supported and falls back to the
 /// <see cref="ISandboxEngine"/> default-throwing members.
 /// </summary>
-[ExposeServices(typeof(ISandboxEngine))]
-internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
+internal sealed class HcsSandboxEngine : ISandboxEngine
 {
     private const string ElevationMessage =
         "The Host Compute Service (HCS) requires an elevated process. " +
@@ -305,8 +303,9 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
                 // Open TCP RDP on the guest's NIC, but only when the sandbox opted
                 // into TCP: the named-pipe (EnhancedModeVideo) transport arbitrates
                 // a single interactive session across ALL sandboxes on the host, so
-                // parallel connects kick each other off, while TCP 3389 has no such
-                // global arbitration. The pipe stays the default: it is faster
+                // parallel connects kick each other off. TCP guests have independent
+                // RDP listeners, and the connector releases the CMS host's legacy
+                // session-arbitration slot after each logon. The pipe stays the default: it is faster
                 // (VMBus, no TCP stack or ICS NAT) and needs no guest changes. A
                 // requested TCP transport that never comes up fails the start —
                 // silently staying on the pipe would surface later as exactly the
@@ -1331,6 +1330,18 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
     }
 
     public Task<SandboxRuntimeInfo?> GetRuntimeAsync(SandboxInstanceId id, CancellationToken cancellationToken = default)
+        => GetRuntimeCoreAsync(id, transport: null, cancellationToken);
+
+    public Task<SandboxRuntimeInfo?> GetRuntimeAsync(
+        SandboxInstanceId id,
+        RdpTransportKind transport,
+        CancellationToken cancellationToken = default)
+        => GetRuntimeCoreAsync(id, transport, cancellationToken);
+
+    private Task<SandboxRuntimeInfo?> GetRuntimeCoreAsync(
+        SandboxInstanceId id,
+        RdpTransportKind? transport,
+        CancellationToken cancellationToken)
     {
         EnsureElevated();
 
@@ -1343,16 +1354,16 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
         }
 
         var info = _hcs.Get(id.ToString());
-        if (info is null)
+        if (info is null || info.IsStopped)
         {
             return Task.FromResult<SandboxRuntimeInfo?>(null);
         }
 
-        // `connect` reaches the runtime only through here (it never calls
-        // StartAsync in this process), so the TCP transport the starting
-        // process set up must be re-probed: when the guest's RDP-Tcp listener
-        // answers, prefer it over the globally arbitrated named pipe.
-        var guestIp = ProbeTcpTransport(id);
+        // A cross-process TCP connect must re-probe the listener set up by the
+        // starting process. Named-pipe instances never need HNS or guest network
+        // probes; besides being unnecessary, those synchronous platform calls can
+        // stall state reconciliation and leave the GUI indefinitely "Starting".
+        var guestIp = transport is null or RdpTransportKind.Tcp ? ProbeTcpTransport(id) : null;
 
         return Task.FromResult<SandboxRuntimeInfo?>(new SandboxRuntimeInfo
         {

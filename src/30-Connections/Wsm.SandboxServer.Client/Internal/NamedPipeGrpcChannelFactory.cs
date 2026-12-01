@@ -1,7 +1,6 @@
 using System.IO.Pipes;
 using System.Security.Principal;
 using Grpc.Net.Client;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Host.Environment;
 
@@ -12,7 +11,7 @@ namespace Wsm.SandboxServer.Client.Internal;
 /// named pipe (<c>\\.\pipe\wsandbox\&lt;MD5(sid)&gt;</c>). This is exactly how
 /// Microsoft's own <c>ClientConnectionFactory</c> reaches the server.
 /// </summary>
-internal sealed class NamedPipeGrpcChannelFactory : ITransientDependency
+internal sealed class NamedPipeGrpcChannelFactory
 {
     private static readonly TimeSpan ConnectTimeout = TimeSpan.FromSeconds(30);
 

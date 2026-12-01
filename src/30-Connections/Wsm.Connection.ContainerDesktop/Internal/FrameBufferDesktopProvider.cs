@@ -4,7 +4,6 @@ using System.Reflection;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -18,7 +17,7 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// window in the interactive session. One frame = the whole desktop, so it copies
 /// whole frames; it needs no image change. See doc sections 13-14.
 /// </summary>
-internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IContainerDesktopRootStop, ISingletonDependency
+internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IContainerDesktopRootStop
 {
     private const string AgentResourceName =
         "Wsm.Connection.ContainerDesktop.Agent.container-desktop-agent.ps1";
@@ -305,6 +304,8 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
     private void ResetAgentDirectory(string directory)    {
         WriteAllText(Path.Combine(directory, Options.AgentFileName), ReadEmbeddedAgent());
         WriteAllText(Path.Combine(directory, "session-run.ps1"), ReadEmbeddedResource(SessionRunnerResourceName));
+        WriteAllText(Path.Combine(directory, "start-explorer.ps1"), ReadEmbeddedResource(
+            "Wsm.Connection.ContainerDesktop.Agent.start-explorer.ps1"));
 
         var containerDirectory = Options.AgentDirectory.TrimEnd('\\');
         var scriptPath = $"{containerDirectory}\\{Options.AgentFileName}";
@@ -319,7 +320,7 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
                 + $"\"{scriptPath}\" -AgentDirectory \"{containerDirectory}\" "
                 + $"-FrameFile \"{Options.FrameFileName}\" -InputPrefix \"{Options.InputFilePrefix}\" "
                 + $"-StopFile \"{Options.StopFileName}\" -Width {Options.Width} -Height {Options.Height} "
-                + $"-Fps {Options.Fps} -Seconds {Options.AgentLifetimeSeconds} "
+                + $"-Fps {Options.Fps} -Seconds {Options.AgentLifetimeSeconds} -StartExplorer "
                 + $"> \"{outputPath}\" 2>&1",
             string.Empty);
         WriteAllText(Path.Combine(directory, "agent-run.cmd"), run);
@@ -328,7 +329,7 @@ internal sealed class FrameBufferDesktopProvider : IContainerDesktopProvider, IC
             "\r\n",
             "@echo off",
             $"powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{containerDirectory}\\session-run.ps1\" "
-                + $"-AutoSession -Desktop \"winsta0\\Winlogon\" -Visible -CommandLine \"cmd.exe /c {runPath}\"",
+                + $"-AutoSession -Desktop \"winsta0\\Default\" -Visible -CommandLine \"cmd.exe /c {runPath}\"",
             string.Empty);
         WriteAllText(Path.Combine(directory, Options.LauncherFileName), start);
 

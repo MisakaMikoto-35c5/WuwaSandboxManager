@@ -1,4 +1,3 @@
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 
@@ -10,13 +9,13 @@ namespace Wsm.Engines.Abstractions.Internal;
 /// them up by <see cref="SandboxEngineKind"/>.
 /// <para>
 /// Invariant (N3): engines MUST be registered as
-/// <see cref="ISingletonDependency"/>. Engines hold native handles and
+/// <see cref="ISandboxEngineRegistry"/> is registered as a singleton by
+/// <c>AddSandboxEngineAbstractions</c>. Engines hold native handles and
 /// connections; registering one as transient would let it be captured as a
 /// captive dependency by singleton consumers (this registry and the selector).
 /// </para>
 /// </summary>
-[ExposeServices(typeof(ISandboxEngineRegistry))]
-internal sealed class SandboxEngineRegistry : ISandboxEngineRegistry, ISingletonDependency
+internal sealed class SandboxEngineRegistry : ISandboxEngineRegistry
 {
     private readonly IReadOnlyList<ISandboxEngine> _engines;
 

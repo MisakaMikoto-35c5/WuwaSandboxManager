@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Connection.RemoteApp.Internal;
 
@@ -22,8 +21,7 @@ namespace Wsm.Connection.RemoteApp.Internal;
 /// parallel, each through its own <c>mstsc</c> process.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(IRemoteAppSessionHost))]
-internal sealed class MstscRemoteAppSessionHost : IRemoteAppSessionHost, ISingletonDependency
+internal sealed class MstscRemoteAppSessionHost : IRemoteAppSessionHost
 {
     /// <summary>How long a client may take to appear (or connect) before the launch is treated as aborted.</summary>
     private static readonly TimeSpan ClientDiscoveryTimeout = TimeSpan.FromSeconds(30);

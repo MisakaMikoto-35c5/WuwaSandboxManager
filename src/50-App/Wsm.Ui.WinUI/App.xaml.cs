@@ -1,18 +1,16 @@
 using System.Diagnostics;
 using System.Globalization;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Xaml;
-using Volo.Abp;
-using Volo.Abp.Autofac;
 using Wsm.Application;
 using Wsm.Persistence;
 
 namespace Wsm.Ui.WinUI;
 
 /// <summary>
-/// WinUI 3 application host. Boots the ABP module graph in <see cref="OnLaunched"/>
-/// (the same pattern the CLI and the bootstrap tests use), resolves the UI
-/// services from <c>app.ServiceProvider</c>, and shuts the container down when the
-/// last window closes.
+/// WinUI 3 application host. Builds the standard .NET service provider in
+/// <see cref="OnLaunched"/>, resolves the UI services from it, and disposes the
+/// provider when the last window closes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -31,7 +29,7 @@ namespace Wsm.Ui.WinUI;
 /// </remarks>
 public partial class App : Microsoft.UI.Xaml.Application
 {
-    private IAbpApplicationWithInternalServiceProvider? _abp;
+    private ServiceProvider? _provider;
     private Window? _window;
 
     public App()
@@ -42,17 +40,15 @@ public partial class App : Microsoft.UI.Xaml.Application
         InitializeComponent();
     }
 
-    /// <summary>The ABP service provider, available once <see cref="OnLaunched"/> has run.</summary>
+    /// <summary>The service provider, available once <see cref="OnLaunched"/> has run.</summary>
     public IServiceProvider Services { get; private set; } = null!;
 
-    protected override async void OnLaunched(LaunchActivatedEventArgs args)
+    protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        _abp = await AbpApplicationFactory.CreateAsync<WinUiModule>(options => options.UseAutofac());
-        await _abp.InitializeAsync();
-
-        // ABP 10.2.0: app.Services is the IServiceCollection; the built provider
-        // is app.ServiceProvider.
-        Services = _abp.ServiceProvider;
+        var services = new ServiceCollection();
+        services.AddWinUiServices();
+        _provider = services.BuildServiceProvider();
+        Services = _provider;
 
         TryRegisterFileAssociation();
 
@@ -73,43 +69,70 @@ public partial class App : Microsoft.UI.Xaml.Application
         // this process and die with it, and closing the windows gracefully lets
         // the guests see a clean disconnect.
         await SessionProcessManager.EndAllAsync();
-        await ShutdownAsync();
+        Shutdown();
     }
 
-    private async Task ShutdownAsync()
+    private void Shutdown()
     {
-        var abp = _abp;
-        _abp = null;
-        if (abp is null)
-        {
-            return;
-        }
-
-        await abp.ShutdownAsync();
-        abp.Dispose();
+        var provider = _provider;
+        _provider = null;
+        provider?.Dispose();
     }
 
     /// <summary>
     /// Restarts the process so the persisted language is fully re-resolved, then
-    /// shuts the current app down. Callers must persist the choice first.
+    /// shuts the current app down only after the new process starts. Callers must
+    /// persist the choice first.
     /// </summary>
     public void Relaunch()
-    {
-        try
-        {
-            var exe = Environment.ProcessPath;
-            if (!string.IsNullOrWhiteSpace(exe))
+        => RelaunchCore(
+            Environment.ProcessPath,
+            () => _window?.Close(),
+            error =>
             {
-                Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
-            }
-        }
-        catch
+                GuiErrorLog.Write(error, nameof(Relaunch));
+                if (_window is MainWindow window)
+                {
+                    window.ViewModel.Status = error.Message;
+                }
+            });
+
+    private static void RelaunchCore(string? exe, Action closeWindow, Action<Exception> reportFailure)
+    {
+        if (!TryStartNewProcess(exe, out var error))
         {
-            // If the relaunch cannot start, keep the current process alive; the
-            // persisted choice still applies on the next manual start.
+            reportFailure(error);
+            return;
         }
 
-        _window?.Close();
+        closeWindow();
+    }
+
+    private static bool TryStartNewProcess(string? exe, out Exception error)
+    {
+        if (string.IsNullOrWhiteSpace(exe))
+        {
+            error = new InvalidOperationException("The current executable path is unavailable.");
+            return false;
+        }
+
+        try
+        {
+            using var process = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true });
+            if (process is not null && process.WaitForInputIdle(2000))
+            {
+                error = null!;
+                return true;
+            }
+
+            error = new InvalidOperationException("The new process did not become ready for input.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            error = ex;
+            return false;
+        }
     }
 
     private static string? ResolveOpenManifestPath()

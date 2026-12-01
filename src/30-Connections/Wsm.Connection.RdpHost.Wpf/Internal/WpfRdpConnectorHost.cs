@@ -2,7 +2,6 @@ using System.Windows;
 using System.Windows.Threading;
 using Microsoft.Extensions.Localization;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Connection.RdpBase;
 using Wsm.Connection.RdpHost;
 using Wsm.Domain.ValueObjects;
@@ -16,8 +15,7 @@ namespace Wsm.Connection.RdpHost.Wpf.Internal;
 /// (WPF allows only one per AppDomain). <see cref="ShowAsync"/> creates the
 /// window on that dispatcher and completes when the window closes.
 /// </summary>
-[ExposeServices(typeof(IRdpConnectorHost))]
-internal sealed class WpfRdpConnectorHost : IRdpConnectorHost, ISingletonDependency
+internal sealed class WpfRdpConnectorHost : IRdpConnectorHost
 {
     private readonly IRdpBaseConnectorFactory _connectorFactory;
     private readonly ILogger<WpfRdpConnectorHost> _logger;

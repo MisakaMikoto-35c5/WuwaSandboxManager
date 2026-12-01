@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Wsm.Cli</RootNamespace>
+    <AssemblyName>wsm-gui</AssemblyName>
+    <UseWindowsForms>true</UseWindowsForms>
+    <PlatformTarget>x64</PlatformTarget>
+    <Description>GUI companion for the wsm CLI: hosts the WPF/RAIL RDP connectors and the WinForms container-desktop viewer, which cannot run in a Native AOT process.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Wsm.Cli.Core\Wsm.Cli.Core.csproj" />
+    <ProjectReference Include="..\..\30-Connections\Wsm.Connection.Session\Wsm.Connection.Session.csproj" />
+    <ProjectReference Include="..\..\30-Connections\Wsm.Connection.ContainerDesktop\Wsm.Connection.ContainerDesktop.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Wsm.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Logging.Console" />
+  </ItemGroup>
+
+</Project>

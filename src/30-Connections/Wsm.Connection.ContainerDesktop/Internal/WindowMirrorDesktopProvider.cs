@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -26,7 +25,7 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// <c>session-run.ps1</c> to enter the container session when no writer is running.
 /// </summary>
 internal sealed class WindowMirrorDesktopProvider
-    : IContainerDesktopProvider, IContainerDesktopRootStop, ISingletonDependency
+    : IContainerDesktopProvider, IContainerDesktopRootStop
 {
     /// <summary>Magic of the mirror file: <c>'WSMM'</c>. See <see cref="ContainerDesktopMirror"/>.</summary>
     private const int FrameOffset = ContainerDesktopMirror.PixelOffset;
@@ -312,6 +311,7 @@ internal sealed class WindowMirrorDesktopProvider
         Directory.CreateDirectory(directory);
         InstallPayload(directory, "wsm-desktop-read.ps1");
         InstallPayload(directory, "session-run.ps1");
+        InstallPayload(directory, "start-explorer.ps1");
 
         foreach (var stale in new[]
         {
@@ -334,7 +334,7 @@ internal sealed class WindowMirrorDesktopProvider
             "powershell.exe -NoProfile -ExecutionPolicy Bypass -File",
             ContainerDesktopPaths.ReadAgent,
             "-Detached",
-            "-StartProgram", "cmd.exe",
+            "-StartExplorer",
             "-AgentDirectory", container,
             "-MirrorFile", Options.MirrorFileName,
             "-InputPrefix", Options.InputFilePrefix,
@@ -348,7 +348,7 @@ internal sealed class WindowMirrorDesktopProvider
             "powershell.exe -NoProfile -ExecutionPolicy Bypass -File",
             @"C:\wsm\session-run.ps1",
             "-AutoSession",
-            @"-Desktop winsta0\Winlogon",
+            @"-Desktop winsta0\Default",
             "-CommandLine", "\"" + readSide + "\"");
 
         var exitCode = await engine

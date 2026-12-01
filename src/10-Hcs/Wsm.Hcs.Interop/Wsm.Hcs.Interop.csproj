@@ -12,7 +12,34 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Volo.Abp.Core" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <ProgramFilesX86>$([System.Environment]::GetEnvironmentVariable('ProgramFiles(x86)'))</ProgramFilesX86>
+    <ContainerComSourceDir>$(MSBuildProjectDirectory)\ContainerCom\</ContainerComSourceDir>
+    <ContainerComBuildDir>$(MSBuildProjectDirectory)\obj\$(Configuration)\$(TargetFramework)\ContainerCom\</ContainerComBuildDir>
+    <ContainerComExe>$(ContainerComBuildDir)WsmContainerCom.exe</ContainerComExe>
+  </PropertyGroup>
+
+  <Target Name="BuildContainerComClient"
+          BeforeTargets="PrepareResources"
+          Inputs="$(ContainerComSourceDir)ContainerCom.idl;$(ContainerComSourceDir)main.cpp"
+          Outputs="$(ContainerComExe)">
+    <MakeDir Directories="$(ContainerComBuildDir)" />
+    <Exec Command="&quot;$(ProgramFilesX86)\Microsoft Visual Studio\Installer\vswhere.exe&quot; -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath"
+          ConsoleToMSBuild="true">
+      <Output TaskParameter="ConsoleOutput" PropertyName="ContainerComVisualStudioPath" />
+    </Exec>
+    <Error Condition="'$(ContainerComVisualStudioPath)' == ''"
+           Text="Building the ContainerCom guest client requires the Visual Studio C++ x64 tools and Windows SDK." />
+    <Exec WorkingDirectory="$(ContainerComBuildDir)"
+          Command="call &quot;$(ContainerComVisualStudioPath)\Common7\Tools\VsDevCmd.bat&quot; -arch=x64 -host_arch=x64 &gt;nul &amp;&amp; midl.exe &quot;$(ContainerComSourceDir)ContainerCom.idl&quot; /out &quot;.&quot; &amp;&amp; cl.exe /nologo /MT /O1 /W4 /I&quot;.&quot; &quot;$(ContainerComSourceDir)main.cpp&quot; &quot;ContainerCom_c.c&quot; /link rpcrt4.lib /OUT:&quot;$(ContainerComExe)&quot;" />
+  </Target>
+
+  <ItemGroup>
+    <EmbeddedResource Include="$(ContainerComExe)">
+      <LogicalName>Wsm.Hcs.Interop.ContainerCom.WsmContainerCom.exe</LogicalName>
+    </EmbeddedResource>
   </ItemGroup>
 
   <ItemGroup>

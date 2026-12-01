@@ -1,6 +1,5 @@
 using System.Windows.Forms;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Connection.RdpBase;
 
 namespace Wsm.Connection.RailClient.Internal;
@@ -17,8 +16,7 @@ namespace Wsm.Connection.RailClient.Internal;
 /// close the window by hand.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(IRailClientSessionHost))]
-internal sealed class WinFormsRailClientSessionHost : IRailClientSessionHost, ISingletonDependency
+internal sealed class WinFormsRailClientSessionHost : IRailClientSessionHost
 {
     private readonly IRdpBaseConnectorFactory _connectorFactory;
     private readonly ILogger<WinFormsRailClientSessionHost> _logger;

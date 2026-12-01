@@ -1,6 +1,5 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.ValueObjects;
 
 namespace Wsm.Connection.RdpHost.Internal;
@@ -13,8 +12,7 @@ namespace Wsm.Connection.RdpHost.Internal;
 /// (so a host that only ships one connector still works); when no connector is
 /// present at all, <see cref="ShowAsync"/> fails with a clear message.
 /// </summary>
-[ExposeServices(typeof(IRdpSessionHost))]
-internal sealed class SelectingRdpSessionHost : IRdpSessionHost, ISingletonDependency
+internal sealed class SelectingRdpSessionHost : IRdpSessionHost
 {
     private readonly IReadOnlyList<IRdpConnectorHost> _hosts;
     private readonly IRdpConnectorPreference _preference;

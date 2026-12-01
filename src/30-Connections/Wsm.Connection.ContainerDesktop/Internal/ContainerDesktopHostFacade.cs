@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -15,7 +14,7 @@ namespace Wsm.Connection.ContainerDesktop.Internal;
 /// transport produces it, and providers are plug-ins.
 /// </para>
 /// </summary>
-internal sealed class ContainerDesktopHost : IContainerDesktopHost, ISingletonDependency
+internal sealed class ContainerDesktopHost : IContainerDesktopHost
 {
     private readonly IContainerDesktopProviderRegistry _registry;
     private readonly ISandboxEngineRegistry _engines;

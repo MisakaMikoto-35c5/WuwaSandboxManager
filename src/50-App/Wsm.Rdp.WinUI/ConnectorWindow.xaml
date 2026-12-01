@@ -35,7 +35,7 @@
             </Grid>
         </Border>
 
-        <!-- RDP surface. The mstscax ActiveX HWND is parented over this region. -->
+        <!-- RDP surface. The owned WinForms ActiveX popup is positioned over this region. -->
         <Grid Grid.Row="1" x:Name="Surface">
             <StackPanel x:Name="Overlay"
                         HorizontalAlignment="Center"

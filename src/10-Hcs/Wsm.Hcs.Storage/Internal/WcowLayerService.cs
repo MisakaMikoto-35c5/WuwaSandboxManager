@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Storage.Internal;
@@ -12,8 +11,7 @@ namespace Wsm.Hcs.Storage.Internal;
 /// <see cref="SandboxNotSupportedException"/> for the elevation gate) with the
 /// failing operation and HRESULT, so a caller gets an actionable message.
 /// </summary>
-[ExposeServices(typeof(IWcowLayerService))]
-internal sealed class WcowLayerService : IWcowLayerService, ISingletonDependency
+internal sealed class WcowLayerService : IWcowLayerService
 {
     /// <summary><c>HCS_E_ACCESS_DENIED</c>/<c>E_ACCESSDENIED</c> for the layer APIs.</summary>
     private const int AccessDenied = unchecked((int)0x8037011B);

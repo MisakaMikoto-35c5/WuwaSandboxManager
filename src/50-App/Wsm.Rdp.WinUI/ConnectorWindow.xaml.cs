@@ -17,8 +17,8 @@ namespace Wsm.Rdp.WinUI;
 /// The WinUI 3 RDP connector window. Its chrome (toolbar with the quick
 /// lifecycle controls and full-screen toggle, and the disconnected overlay) is
 /// WinUI 3; the RDP surface is the shared <c>mstscax</c> ActiveX control hosted
-/// as a child HWND parented over the <c>Surface</c> region and repositioned on
-/// every layout/resize.
+/// in an owned WinForms popup positioned over the <c>Surface</c> region on every
+/// layout, resize and window move.
 /// </summary>
 public sealed partial class ConnectorWindow : Window
 {
@@ -31,6 +31,7 @@ public sealed partial class ConnectorWindow : Window
     private readonly CancellationTokenSource _closeCts = new();
 
     private RdpClientControl? _activeX;
+    private System.Windows.Forms.Form? _activeXHost;
     private IRdpBaseConnector? _connector;
     private nint _activeXHandle;
     private bool _started;
@@ -66,6 +67,7 @@ public sealed partial class ConnectorWindow : Window
 
         Surface.SizeChanged += (_, _) => PositionActiveX();
         Root.LayoutUpdated += (_, _) => PositionActiveX();
+        AppWindow.Changed += (_, _) => PositionActiveX();
         Activated += OnFirstActivated;
         Closed += OnClosed;
     }
@@ -107,24 +109,30 @@ public sealed partial class ConnectorWindow : Window
 
     private void StartActiveX()
     {
+        System.Windows.Forms.Application.EnableVisualStyles();
+        System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
         var host = WindowNative.GetWindowHandle(this);
-        var activeX = new RdpClientControl();
+        var activeXHost = new System.Windows.Forms.Form
+        {
+            FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
+            ShowInTaskbar = false,
+            StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+            BackColor = System.Drawing.Color.Black,
+        };
+        _activeXHost = activeXHost;
+
+        var activeX = new RdpClientControl { Dock = System.Windows.Forms.DockStyle.Fill };
         activeX.Connected += OnSessionConnected;
         activeX.LogonComplete += OnSessionLogonComplete;
         activeX.Disconnected += OnSessionDisconnected;
         activeX.FatalError += OnSessionFatalError;
         activeX.LogonError += OnSessionLogonError;
+        activeXHost.Controls.Add(activeX);
 
         _activeX = activeX;
-        _activeXHandle = activeX.Handle;
-
-        // Reparent the WinForms control's window under the WinUI window and give
-        // it child styles so it is laid out inside the Surface region.
-        var style = NativeMethods.GetWindowLong(_activeXHandle, NativeMethods.GwlStyle);
-        style = (style & ~NativeMethods.WsPopup) | NativeMethods.WsChild;
-        NativeMethods.SetWindowLong(_activeXHandle, NativeMethods.GwlStyle, style);
-        NativeMethods.SetParent(_activeXHandle, host);
-        NativeMethods.ShowWindow(_activeXHandle, NativeMethods.SwShow);
+        _activeXHandle = activeXHost.Handle;
+        _ = activeX.Handle;
+        activeXHost.Show(new HwndOwner(host));
         PositionActiveX();
     }
 
@@ -141,15 +149,22 @@ public sealed partial class ConnectorWindow : Window
                 .TransformToVisual(Root)
                 .TransformBounds(new Rect(0, 0, Surface.ActualWidth, Surface.ActualHeight));
             var scale = Root.XamlRoot.RasterizationScale;
+            var origin = new NativeMethods.Point();
+            NativeMethods.ClientToScreen(WindowNative.GetWindowHandle(this), ref origin);
 
             NativeMethods.SetWindowPos(
                 _activeXHandle,
                 nint.Zero,
-                (int)Math.Round(bounds.X * scale),
-                (int)Math.Round(bounds.Y * scale),
+                origin.X + (int)Math.Round(bounds.X * scale),
+                origin.Y + (int)Math.Round(bounds.Y * scale),
                 Math.Max(1, (int)Math.Round(bounds.Width * scale)),
                 Math.Max(1, (int)Math.Round(bounds.Height * scale)),
                 NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+
+            if (_activeXHost is not null && _activeX is not null)
+            {
+                _activeX.Bounds = _activeXHost.DisplayRectangle;
+            }
 
             _activeX?.UpdateRemoteDesktopSize();
         }
@@ -171,6 +186,11 @@ public sealed partial class ConnectorWindow : Window
         try
         {
             SetStatus(Text("RdpConnector.Connecting", "Connecting…"));
+            if (_activeXHost is not null)
+            {
+                _activeX.Bounds = _activeXHost.DisplayRectangle;
+            }
+
             await _activeX.ConnectAsync(_current, AcquireEndpointAsync, _closeCts.Token);
             SetStatus(Text("RdpConnector.Connected", "Connected"));
             UpdateToolbarState();
@@ -210,7 +230,7 @@ public sealed partial class ConnectorWindow : Window
             : _current.PipeName);
         SetStatus(Text("RdpConnector.Connected", "Connected"));
         UpdateToolbarState();
-        PositionActiveX();
+        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() => PositionActiveX());
     }
 
     private void OnSessionLogonComplete(object? sender, EventArgs e)
@@ -497,6 +517,16 @@ public sealed partial class ConnectorWindow : Window
 
         try
         {
+            _activeXHost?.Dispose();
+        }
+        catch
+        {
+            // Best effort.
+        }
+
+        _activeXHost = null;
+        try
+        {
             _connector?.Dispose();
         }
         catch
@@ -505,5 +535,12 @@ public sealed partial class ConnectorWindow : Window
         }
 
         _connector = null;
+    }
+
+    private sealed class HwndOwner : System.Windows.Forms.IWin32Window
+    {
+        public HwndOwner(nint handle) => Handle = handle;
+
+        public nint Handle { get; }
     }
 }

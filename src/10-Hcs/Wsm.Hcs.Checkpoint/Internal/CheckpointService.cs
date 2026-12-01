@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
-using System.Text.Json;
-using Volo.Abp.DependencyInjection;
+using Wsm.Domain;
 using Wsm.Domain.ValueObjects;
 using Wsm.Hcs.Interop;
 using Wsm.Hcs.Json.Sandbox;
@@ -18,8 +17,7 @@ namespace Wsm.Hcs.Checkpoint.Internal;
 /// migration for existing directories.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(ICheckpointService))]
-internal sealed class CheckpointService : ICheckpointService, ISingletonDependency
+internal sealed class CheckpointService : ICheckpointService
 {
     private readonly IHcsClient _hcs;
     private readonly IHcsHostLayout _layout;
@@ -51,7 +49,7 @@ internal sealed class CheckpointService : ICheckpointService, ISingletonDependen
         Directory.CreateDirectory(directory);
         var statePath = Path.Combine(directory, "SnapshotSavedState.vmrs");
 
-        var options = JsonSerializer.Serialize(new Dictionary<string, object?>
+        var options = JsonTree.Serialize(new Dictionary<string, object?>
         {
             ["SaveType"] = type == SandboxCheckpointType.Template ? "AsTemplate" : "ToFile",
             ["SaveStateFilePath"] = statePath,

@@ -1,0 +1,10 @@
+[
+    uuid(c938b419-5092-4385-8360-7cdc9625976a),
+    version(1.0),
+    pointer_default(unique)
+]
+interface ContainerCom
+{
+    long ContainerCom_AskForSession();
+    long ContainerCom_SessionLoggedOff();
+}

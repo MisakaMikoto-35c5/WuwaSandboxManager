@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Connection.Session.Internal;
 
@@ -8,8 +7,7 @@ namespace Wsm.Connection.Session.Internal;
 /// shell so AppExecutionAlias reparse points resolve with the correct package
 /// identity.
 /// </summary>
-[ExposeServices(typeof(ISessionProcessLauncher))]
-internal sealed class ShellSessionProcessLauncher : ISessionProcessLauncher, ISingletonDependency
+internal sealed class ShellSessionProcessLauncher : ISessionProcessLauncher
 {
     public void Launch(ProcessStartInfo startInfo) => Process.Start(startInfo);
 }

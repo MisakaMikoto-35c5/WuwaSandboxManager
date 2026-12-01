@@ -1,5 +1,4 @@
-using System.Text.Json;
-using Volo.Abp.DependencyInjection;
+using Wsm.Domain;
 
 namespace Wsm.Hcs.Json.Sandbox.Internal;
 
@@ -8,14 +7,8 @@ namespace Wsm.Hcs.Json.Sandbox.Internal;
 /// 2.x plus the Sandbox-specific <c>RunInSilo</c> extension observed in the
 /// platform's own configuration.
 /// </summary>
-[ExposeServices(typeof(ISandboxVmJsonBuilder))]
-internal sealed class SandboxVmJsonBuilder : ISandboxVmJsonBuilder, ITransientDependency
+internal sealed class SandboxVmJsonBuilder : ISandboxVmJsonBuilder
 {
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        WriteIndented = false,
-    };
-
     public string Build(HcsSandboxDefinition definition)
     {
         // HCS serializes HvSocketConfig.ServiceTable as a JSON *object* keyed by
@@ -264,7 +257,7 @@ internal sealed class SandboxVmJsonBuilder : ISandboxVmJsonBuilder, ITransientDe
             ["ShouldTerminateOnLastHandleClosed"] = true,
         };
 
-        return JsonSerializer.Serialize(root, Options);
+        return JsonTree.Serialize(root);
     }
 
     private static object Service(string bindDescriptor, string connectDescriptor, bool allowWildcardBinds) => new Dictionary<string, object?>

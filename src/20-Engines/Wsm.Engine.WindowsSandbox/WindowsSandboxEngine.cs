@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
@@ -24,8 +23,7 @@ namespace Wsm.Engine.WindowsSandbox;
 /// mirrors the platform's <c>PrepareVM</c>.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(ISandboxEngine))]
-internal sealed class WindowsSandboxEngine : ISandboxEngine, ISingletonDependency
+internal sealed class WindowsSandboxEngine : ISandboxEngine
 {
     private const string DefaultGuestUser = "WDAGUtilityAccount";
     private const int GuestReadyTimeoutSeconds = 180;

@@ -1,5 +1,4 @@
 using Microsoft.Extensions.Logging;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Hcs.Interop;
 using Wsm.Hcs.Layout;
@@ -56,8 +55,7 @@ namespace Wsm.Hcs.Storage.Internal;
 /// disk.
 /// </para>
 /// </summary>
-[ExposeServices(typeof(ISandboxStorageProvisioner))]
-internal sealed class SandboxStorageProvisioner : ISandboxStorageProvisioner, ISingletonDependency
+internal sealed class SandboxStorageProvisioner : ISandboxStorageProvisioner
 {
     /// <summary>Environment override pointing at a platform storage template.</summary>
     public const string TemplateRootEnvironmentVariable = "WSM_HCS_STORAGE_TEMPLATE";

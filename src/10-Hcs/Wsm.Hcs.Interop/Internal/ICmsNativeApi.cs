@@ -8,6 +8,8 @@ internal interface ICmsNativeApi
     int RegisterForContainerNotifications(IntPtr container, CmsNotificationCallback callback, IntPtr context);
     int CreateActivity(IntPtr container, int activityId, out IntPtr activity);
     int StartActivityAsync(IntPtr activity, CmsNotificationCallback callback, IntPtr context);
+    int GetNetworkId(IntPtr reserved, out Guid networkId);
+    int AddHostNetworkToContainer(IntPtr activity, ref Guid networkId, string hostNetworkName, string endpointName);
     int CloseActivity(ref IntPtr activity);
     int CloseContainer(ref IntPtr container);
 }

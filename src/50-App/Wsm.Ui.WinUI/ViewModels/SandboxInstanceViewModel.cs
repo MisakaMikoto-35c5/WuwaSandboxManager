@@ -196,7 +196,8 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
 
     public string ManifestDisplay => HasManifest ? ManifestPath! : _l["Manifest.Missing.Text"];
 
-    public bool CanMapAtRuntime => _owner.SelectedEngine?.Capabilities.SupportsRuntimeFolderMapping == true;
+    public bool CanMapAtRuntime => (_owner.Engines.FirstOrDefault(option => option.Kind == Engine)
+        ?? _owner.SelectedEngine)?.Capabilities.SupportsRuntimeFolderMapping == true;
 
     public Brush StateBrush => State switch
     {
@@ -573,30 +574,29 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Persists the edited definition. <see cref="ISandboxManager"/> has no
-    /// in-place update, so the definition is replaced (delete + create) while it
-    /// is not running.
+    /// Persists the edited definition in place, preserving the instance id and
+    /// its data. Configuration cannot be changed while the sandbox is running.
     /// </summary>
-    [RelayCommand]
-    private async Task SaveAsync()
+    public async Task<bool> SaveFromDialogAsync()
     {
-        await GuardAsync(async () =>
+        if (State.IsLive())
         {
-            if (State.IsLive())
-            {
-                Status = _l["Status.StopBeforeSave.Text"];
-                return;
-            }
+            Status = _l["Status.StopBeforeSave.Text"];
+            _owner.Status = Status;
+            return false;
+        }
 
-            var recipe = BuildRecipe();
-            var name = Name;
-            await _manager.DeleteAsync(Id);
-            var dto = await _manager.CreateAsync(name, recipe, Engine);
+        return await GuardAsync(async () =>
+        {
+            var dto = await _manager.UpdateAsync(Id, Name, BuildRecipe());
             Apply(dto);
             await _owner.ReloadAsync(Id);
-            _owner.Status = _l["Status.Saved.Text"];
+            Status = _l["Status.Saved.Text"];
         });
     }
+
+    [RelayCommand]
+    private async Task SaveAsync() => await SaveFromDialogAsync();
 
     [RelayCommand]
     private async Task DeleteAsync()
@@ -604,7 +604,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         await GuardAsync(async () =>
         {
             await _manager.DeleteAsync(Id);
-            _owner.Status = _l["Status.Deleted.Text"];
+            Status = _l["Status.Deleted.Text"];
             await _owner.ReloadAsync(null);
         });
     }
@@ -673,6 +673,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(SandboxInstanceViewModel));
             Status = ex.Message;
         }
     }
@@ -754,6 +755,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            GuiErrorLog.Write(ex, nameof(SandboxInstanceViewModel));
             Status = ex.Message;
         }
     }
@@ -798,18 +800,20 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         });
     }
 
-    private async Task GuardAsync(Func<Task> action)
+    private async Task<bool> GuardAsync(Func<Task> action)
     {
         try
         {
             await action();
             _owner.Status = Status;
+            return true;
         }
         catch (Exception ex)
         {
             GuiErrorLog.Write(ex, nameof(GuardAsync));
             Status = ex.Message;
             _owner.Status = ex.Message;
+            return false;
         }
     }
 

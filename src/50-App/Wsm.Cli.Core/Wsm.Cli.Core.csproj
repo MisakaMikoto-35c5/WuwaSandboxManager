@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>Wsm.Cli</RootNamespace>
+    <AssemblyName>Wsm.Cli.Core</AssemblyName>
+    <Description>Host-agnostic command line implementation for the Windows Sandbox Manager (no GUI framework references, Native AOT friendly).</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\00-Core\Wsm.Application\Wsm.Application.csproj" />
+    <ProjectReference Include="..\..\00-Core\Wsm.Application.EngineSelection\Wsm.Application.EngineSelection.csproj" />
+    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.Hcs\Wsm.Engine.Hcs.csproj" />
+    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsSandbox\Wsm.Engine.WindowsSandbox.csproj" />
+    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsContainer\Wsm.Engine.WindowsContainer.csproj" />
+    <ProjectReference Include="..\..\30-Connections\Wsm.Connection.ContainerDesktop\Wsm.Connection.ContainerDesktop.csproj" />
+    <ProjectReference Include="..\..\30-Connections\Wsm.Service.Client\Wsm.Service.Client.csproj" />
+    <ProjectReference Include="..\..\40-Host\Wsm.Localization\Wsm.Localization.csproj" />
+    <ProjectReference Include="..\..\40-Host\Wsm.Host.Policy\Wsm.Host.Policy.csproj" />
+    <ProjectReference Include="..\..\40-Host\Wsm.Host.Elevation\Wsm.Host.Elevation.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Wsm.Tests" />
+    <InternalsVisibleTo Include="wsm" />
+    <InternalsVisibleTo Include="wsm-gui" />
+  </ItemGroup>
+
+</Project>

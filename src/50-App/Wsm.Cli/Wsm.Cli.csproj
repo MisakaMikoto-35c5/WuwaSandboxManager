@@ -5,31 +5,21 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>Wsm.Cli</RootNamespace>
     <AssemblyName>wsm</AssemblyName>
-    <UseWindowsForms>true</UseWindowsForms>
-    <Description>ABP-hosted command line interface for the Windows Sandbox Manager.</Description>
+    <Description>Native AOT command line interface for the Windows Sandbox Manager. GUI presentation is delegated to the wsm-gui companion.</Description>
+    <PublishAot>true</PublishAot>
+    <IsAotCompatible>true</IsAotCompatible>
+    <StripSymbols>true</StripSymbols>
+    <!-- Fallback for diagnostic JSON shapes not covered by a source-generated
+         context; the hot paths (persistence, CLI output, HCS documents) use
+         source generation / JsonTree instead. -->
+    <JsonSerializerIsReflectionEnabledByDefault>true</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\00-Core\Wsm.Application\Wsm.Application.csproj" />
-    <ProjectReference Include="..\..\00-Core\Wsm.Application.EngineSelection\Wsm.Application.EngineSelection.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.Hcs\Wsm.Engine.Hcs.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsSandbox\Wsm.Engine.WindowsSandbox.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsContainer\Wsm.Engine.WindowsContainer.csproj" />
-    <ProjectReference Include="..\..\30-Connections\Wsm.Connection.ContainerDesktop\Wsm.Connection.ContainerDesktop.csproj" />
-    <ProjectReference Include="..\..\30-Connections\Wsm.Service.Client\Wsm.Service.Client.csproj" />
-    <ProjectReference Include="..\..\40-Host\Wsm.Localization\Wsm.Localization.csproj" />
-    <ProjectReference Include="..\..\40-Host\Wsm.Host.Policy\Wsm.Host.Policy.csproj" />
-    <ProjectReference Include="..\..\40-Host\Wsm.Host.Elevation\Wsm.Host.Elevation.csproj" />
+    <ProjectReference Include="..\Wsm.Cli.Core\Wsm.Cli.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Wsm.Tests" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <PackageReference Include="Volo.Abp.Core" />
-    <PackageReference Include="Volo.Abp.Autofac" />
-    <PackageReference Include="Volo.Abp.Localization" />
     <PackageReference Include="Microsoft.Extensions.Logging.Console" />
   </ItemGroup>
 

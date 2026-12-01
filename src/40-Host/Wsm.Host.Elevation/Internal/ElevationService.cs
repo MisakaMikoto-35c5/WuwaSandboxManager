@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Security.Principal;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Host.Elevation.Internal;
 
@@ -9,8 +8,7 @@ namespace Wsm.Host.Elevation.Internal;
 /// via <see cref="WindowsPrincipal"/> and relaunches the current executable with
 /// the <c>runas</c> verb when a UAC prompt is required.
 /// </summary>
-[ExposeServices(typeof(IElevationService))]
-internal sealed class ElevationService : IElevationService, ISingletonDependency
+internal sealed class ElevationService : IElevationService
 {
     public bool IsElevated
     {

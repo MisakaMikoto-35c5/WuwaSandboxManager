@@ -110,6 +110,19 @@ public sealed class WindowsContainerEngineLifecycleTests
     }
 
     [Fact]
+    public async Task Stopped_container_has_no_runtime()
+    {
+        using var fixture = new EngineFixture(new ContainerDesktopOptions());
+        await fixture.Engine.StartAsync(fixture.Request);
+        await fixture.Engine.StopAsync(fixture.Id);
+        fixture.Hcs.State = "Stopped";
+
+        var runtime = await fixture.Engine.GetRuntimeAsync(fixture.Id);
+
+        Assert.Null(runtime);
+    }
+
+    [Fact]
     public async Task Experimental_rdp_probe_failures_remain_best_effort()
     {
         using var fixture = new EngineFixture(new ContainerDesktopOptions
@@ -353,13 +366,15 @@ public sealed class WindowsContainerEngineLifecycleTests
 
         public List<bool> MarkerStates { get; } = [];
 
+        public string State { get; set; } = "Running";
+
         public IReadOnlyList<HcsComputeSystemInfo> List(string? query = null) =>
             _exists
-                ? [new HcsComputeSystemInfo { Id = _id, SystemType = "Container", State = "Running" }]
+                ? [new HcsComputeSystemInfo { Id = _id, SystemType = "Container", State = State }]
                 : [];
 
         public HcsComputeSystemInfo? Get(string id) =>
-            _exists ? new HcsComputeSystemInfo { Id = id, SystemType = "Container", State = "Running" } : null;
+            _exists ? new HcsComputeSystemInfo { Id = id, SystemType = "Container", State = State } : null;
 
         public IDisposable Create(string id, string configuration)
         {

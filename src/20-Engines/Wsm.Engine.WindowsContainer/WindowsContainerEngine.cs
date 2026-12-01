@@ -3,7 +3,6 @@ using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engine.WindowsContainer.Internal;
@@ -47,8 +46,7 @@ namespace Wsm.Engine.WindowsContainer;
 /// Like the HCS engine it requires an elevated process (<c>0x8037011B</c>
 /// otherwise).
 /// </summary>
-[ExposeServices(typeof(ISandboxEngine), typeof(IContainerFileSystemAccess))]
-internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSystemAccess, ISingletonDependency
+internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSystemAccess
 {
     private const string ElevationMessage =
         "The Windows container engine drives the Host Compute Service (HCS) and requires an " +
@@ -376,7 +374,7 @@ internal sealed class WindowsContainerEngine : ISandboxEngine, IContainerFileSys
         }
 
         var info = _hcs.Get(id.ToString());
-        if (info is null || !info.IsContainer)
+        if (info is null || info.IsStopped || !info.IsContainer)
         {
             return Task.FromResult<SandboxRuntimeInfo?>(null);
         }

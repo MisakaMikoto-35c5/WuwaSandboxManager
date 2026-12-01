@@ -1,16 +1,15 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
-using Volo.Abp;
+using Wsm.Engine.Hcs;
 using Wsm.Hcs.Json.Sandbox;
 using Xunit;
 
 namespace Wsm.Tests.Hcs;
 
 /// <summary>
-/// JSON parity tests for the HCS Sandbox (VM) configuration builder, ported from
-/// the legacy <c>HcsSandboxJsonTests</c> to drive <see cref="ISandboxVmJsonBuilder"/>
-/// resolved from the ABP module graph (same pattern as
-/// <see cref="HcsModuleGraphTests"/>).
+/// JSON parity tests for the HCS Sandbox (VM) configuration builder, driven
+/// through <see cref="ISandboxVmJsonBuilder"/> resolved from the plain .NET DI
+/// graph (the same composition <see cref="HcsModuleGraphTests"/> uses).
 /// </summary>
 public sealed class SandboxVmJsonBuilderTests
 {
@@ -27,17 +26,10 @@ public sealed class SandboxVmJsonBuilderTests
 
     private static async Task<T> WithBuilderAsync<T>(Func<ISandboxVmJsonBuilder, T> action)
     {
-        using var app = await AbpApplicationFactory.CreateAsync<HcsTestModule>();
-        await app.InitializeAsync();
-
-        try
-        {
-            return action(app.ServiceProvider.GetRequiredService<ISandboxVmJsonBuilder>());
-        }
-        finally
-        {
-            await app.ShutdownAsync();
-        }
+        using var provider = TestServices.Build(services => services.AddHcsEngine());
+        var result = action(provider.GetRequiredService<ISandboxVmJsonBuilder>());
+        await Task.CompletedTask;
+        return result;
     }
 
     [Fact]

@@ -52,6 +52,9 @@ public sealed class ServiceBackedSandboxManager : ISandboxManager
     public Task<SandboxInstanceDto> CreateAsync(string? name, SandboxRecipe recipe, SandboxEngineKind? engine = null, CancellationToken cancellationToken = default)
         => _inner.CreateAsync(name, recipe, engine, cancellationToken);
 
+    public Task<SandboxInstanceDto> UpdateAsync(Guid id, string? name, SandboxRecipe recipe, CancellationToken cancellationToken = default)
+        => _inner.UpdateAsync(id, name, recipe, cancellationToken);
+
     public Task<IReadOnlyList<SandboxInstanceDto>> ListAsync(CancellationToken cancellationToken = default)
         => _inner.ListAsync(cancellationToken);
 

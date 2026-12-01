@@ -1,6 +1,5 @@
 using Microsoft.Extensions.Options;
 using Microsoft.Win32;
-using Volo.Abp.DependencyInjection;
 
 namespace Wsm.Hcs.Layout.Internal;
 
@@ -10,8 +9,7 @@ namespace Wsm.Hcs.Layout.Internal;
 /// <c>C:\ProgramData\Microsoft\Windows\Containers</c>; each sandbox's own data
 /// lives under the user-selectable config &amp; data folder.
 /// </summary>
-[ExposeServices(typeof(IHcsHostLayout))]
-internal sealed class HcsHostLayout : IHcsHostLayout, ISingletonDependency
+internal sealed class HcsHostLayout : IHcsHostLayout
 {
     public const string DefaultPlatformContainersFolder = @"C:\ProgramData\Microsoft\Windows\Containers";
 

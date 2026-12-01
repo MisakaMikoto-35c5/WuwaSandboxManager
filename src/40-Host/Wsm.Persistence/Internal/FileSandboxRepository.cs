@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.Options;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
@@ -36,8 +35,7 @@ namespace Wsm.Persistence.Internal;
 /// as-is; missing paths are tolerated (the engine reprovisions as needed).
 /// </para>
 /// </summary>
-[ExposeServices(typeof(ISandboxInstanceRepository))]
-internal sealed class FileSandboxRepository : ISandboxInstanceRepository, ISingletonDependency
+internal sealed class FileSandboxRepository : ISandboxInstanceRepository
 {
     /// <summary>Search pattern used to discover sandbox files under the config &amp; data folder.</summary>
     public const string ManifestSearchPattern = "*.wsm";

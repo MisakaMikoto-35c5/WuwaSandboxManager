@@ -1,6 +1,5 @@
 using Google.Protobuf.WellKnownTypes;
 using Grpc.Core;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.ValueObjects;
 using Wsm.Engines.Abstractions;
 using Wsm.Service.Contracts.Grpc.Generated;
@@ -13,8 +12,7 @@ namespace Wsm.Service.Client.Internal;
 /// Default <see cref="IWsmServiceClient"/>. Drives the WSM agent gRPC service over
 /// the fixed control named pipe and maps gRPC statuses back to domain exceptions.
 /// </summary>
-[ExposeServices(typeof(IWsmServiceClient))]
-internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
+internal sealed class WsmServiceClient : IWsmServiceClient
 {
     // Per-RPC deadlines. The guest-ready waits inside the engine run for
     // minutes, so a cold Start (or a long Execute) needs a generous ceiling;
@@ -212,7 +210,7 @@ internal sealed class WsmServiceClient : IWsmServiceClient, ISingletonDependency
         }
         catch (RpcException ex)
         {
-            // Probe semantics = "is an agent answering on the pipe?" (plan §5), not
+            // Probe semantics = "is an agent answering on the pipe?" (plan 搂5), not
             // "did Enumerate succeed?". The server never synthesizes these statuses
             // (WsmServiceStatus maps domain failures to NotFound/FailedPrecondition/
             // Unknown), so anything else — Unknown/NotFound/FailedPrecondition with a

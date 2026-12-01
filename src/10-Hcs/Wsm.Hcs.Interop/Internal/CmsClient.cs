@@ -1,11 +1,8 @@
 using System.Security.Principal;
-using Volo.Abp.DependencyInjection;
 using Wsm.Domain.Exceptions;
 
 namespace Wsm.Hcs.Interop.Internal;
-
-[ExposeServices(typeof(ICmsClient))]
-internal sealed class CmsClient : ICmsClient, ISingletonDependency
+internal sealed class CmsClient : ICmsClient
 {
     private readonly ICmsNativeApi _native;
 
@@ -42,6 +39,13 @@ internal sealed class CmsClient : ICmsClient, ISingletonDependency
             session.SetActivity(activity);
             Check(_native.StartActivityAsync(activity, session.ActivityCallback, IntPtr.Zero), "CmsStartActivityAsync");
             session.WaitForStart(options.ContainerId, timeout, cancellationToken);
+            if (options.NetworkingEnabled)
+            {
+                Check(_native.GetNetworkId(IntPtr.Zero, out var networkId), "CmsGetNetworkId");
+                Check(
+                    _native.AddHostNetworkToContainer(activity, ref networkId, string.Empty, string.Empty),
+                    "CmsAddHostNetworkToContainer");
+            }
             return session;
         }
         catch

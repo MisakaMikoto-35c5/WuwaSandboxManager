@@ -4,19 +4,24 @@ using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
-using Volo.Abp;
+using Wsm.Application;
+using Wsm.Connection.ContainerDesktop;
+using Wsm.Engine.Hcs;
+using Wsm.Engine.WindowsContainer;
+using Wsm.Engine.WindowsSandbox;
+using Wsm.Localization;
 using Wsm.Persistence;
 
 namespace Wsm.Service.Host.Internal;
 
 /// <summary>
-/// Builds and runs the WSM agent host: an ABP application graph (so the service
-/// owns the engines and the sandbox VMs) fronted by Kestrel serving gRPC over a
-/// Windows named pipe.
+/// Builds and runs the WSM agent host: the standard .NET service graph (so the
+/// service owns the engines and the sandbox VMs) fronted by Kestrel serving gRPC
+/// over a Windows named pipe.
 /// </summary>
 /// <remarks>
 /// The transport mirrors Microsoft's own <c>WindowsSandboxServer.exe</c>: HTTP/2
-/// over a named pipe. The pipe name is currently fixed (see the plan §8), so it
+/// over a named pipe. The pipe name is currently fixed (see the plan 搂8), so it
 /// can be extended later with per-user suffixes / ACLs.
 /// </remarks>
 public static class WsmServiceHost
@@ -67,7 +72,7 @@ public static class WsmServiceHost
     }
 
     /// <summary>
-    /// Builds the host with the ABP container and the gRPC endpoint wired up. The
+    /// Builds the host with the service graph and the gRPC endpoint wired up. The
     /// caller owns the returned <see cref="WebApplication"/> and should dispose it.
     /// </summary>
     /// <param name="args">The raw command line (forwarded to the web host).</param>
@@ -80,15 +85,20 @@ public static class WsmServiceHost
     {
         var builder = WebApplication.CreateBuilder(args);
 
-        // Use Autofac as the container (the external-provider counterpart of the
-        // CLI's CreateAsync(..., o => o.UseAutofac())) and load the ABP module
-        // graph. AbpAutofacModule is pulled in by WsmServiceModule's DependsOn.
-        builder.Host.UseAutofac();
-        builder.Services.AddApplication<WsmServiceModule>(_ => { });
+        // Compose the application layer, all three engines, the container
+        // desktop channel and the non-UI localization resource through the
+        // standard .NET service collection.
+        builder.Services.AddSandboxApplication();
+        builder.Services.AddHcsEngine();
+        builder.Services.AddWindowsSandboxEngine();
+        builder.Services.AddWindowsContainerEngine();
+        builder.Services.AddContainerDesktop();
+        builder.Services.AddWsmLocalization();
+        builder.Services.AddSingleton<WsmServiceGrpc>();
 
         // Point the persistence layer (FileSandboxRepository reads
         // IOptions<SandboxPersistenceOptions>) at the folder supplied on the command
-        // line. Same mechanism the WinUI host uses (Configure<SandboxPersistenceOptions>).
+        // line. Same mechanism the WinUI host uses.
         var configDataFolder = ResolveConfigDataFolder(dataFolder, out var dataFolderWarning);
         if (configDataFolder is not null)
         {
@@ -103,11 +113,6 @@ public static class WsmServiceHost
 
         var app = builder.Build();
 
-        // Run ABP module initialization against the host's (Autofac) provider.
-        await app.Services
-            .GetRequiredService<IAbpApplicationWithExternalServiceProvider>()
-            .InitializeAsync(app.Services);
-
         if (dataFolderWarning is not null)
         {
             app.Services
@@ -118,6 +123,7 @@ public static class WsmServiceHost
 
         app.MapGrpcService<WsmServiceGrpc>();
 
+        await Task.CompletedTask;
         return app;
     }
 

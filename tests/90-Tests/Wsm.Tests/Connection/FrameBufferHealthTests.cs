@@ -70,7 +70,9 @@ public sealed class FrameBufferHealthTests
             var frame = Path.Combine(directory, "wsm", "frame.shm");
             Directory.CreateDirectory(Path.GetDirectoryName(frame)!);
             WriteFrame(frame, 101, 7, hasPixels: true);
-            writer = AdvanceWriter(frame, 101, 7, cancelled.Token, hasPixels: true);
+            var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            writer = AdvanceWriter(frame, 101, 7, cancelled.Token, hasPixels: true, ready: ready);
+            await ready.Task;
             var provider = CreateProvider(new CallbackEngine(() => { }));
 
             var session = await provider.AttachAsync(Request(directory));
@@ -110,8 +112,13 @@ public sealed class FrameBufferHealthTests
             var launcher = File.ReadAllText(Path.Combine(agentDirectory, "agent-start.cmd"));
             Assert.Contains("session-run.ps1", launcher, StringComparison.Ordinal);
             Assert.Contains("-AutoSession", launcher, StringComparison.Ordinal);
+            Assert.DoesNotContain("-StartExplorer", launcher, StringComparison.Ordinal);
             Assert.Contains("-Visible", launcher, StringComparison.Ordinal);
+            Assert.Contains(@"winsta0\Default", launcher, StringComparison.Ordinal);
+            var agentRun = File.ReadAllText(Path.Combine(agentDirectory, "agent-run.cmd"));
+            Assert.Contains("-StartExplorer", agentRun, StringComparison.Ordinal);
             Assert.True(File.Exists(Path.Combine(agentDirectory, "session-run.ps1")));
+            Assert.True(File.Exists(Path.Combine(agentDirectory, "start-explorer.ps1")));
             Assert.Equal(frame, session.FramePath);
             Assert.Equal(202, ReadWriterPid(frame));
         }
@@ -185,9 +192,21 @@ public sealed class FrameBufferHealthTests
         {
             buffer[ContainerDesktopFrame.PixelOffset] = 0xff;
         }
-        var temporary = path + ".tmp";
-        File.WriteAllBytes(temporary, buffer);
-        File.Move(temporary, path, overwrite: true);
+        WriteInPlace(path, buffer);
+    }
+
+    /// <summary>
+    /// Tests must update the frame in place: the reader keeps the file open
+    /// (FileShare.ReadWrite, no delete), so an atomic replace would race the
+    /// reader and kill the writer task.
+    /// </summary>
+    private static void WriteInPlace(string path, byte[] buffer)
+    {
+        using var stream = new FileStream(
+            path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite);
+        stream.SetLength(buffer.Length);
+        stream.Write(buffer, 0, buffer.Length);
+        stream.Flush();
     }
 
     private static int ReadWriterPid(string frame)
@@ -195,7 +214,7 @@ public sealed class FrameBufferHealthTests
 
     private static Task AdvanceWriter(
         string frame, int writerPid, long initialSequence, CancellationToken cancellationToken,
-        bool hasPixels = false)
+        bool hasPixels = false, TaskCompletionSource? ready = null)
         => Task.Run(async () =>
         {
             var sequence = initialSequence;
@@ -206,6 +225,7 @@ public sealed class FrameBufferHealthTests
                     await Task.Delay(40, cancellationToken);
                     sequence++;
                     WriteFrame(frame, writerPid, sequence, hasPixels);
+                    ready?.TrySetResult();
                 }
             }
             catch (OperationCanceledException)

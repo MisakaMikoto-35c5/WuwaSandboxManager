@@ -4,6 +4,7 @@ using AxMSTSCLib;
 using MSTSCLib;
 using Wsm.Connection.RdpBase;
 using Wsm.Connection.RdpHost;
+using Wsm.Hcs.Interop;
 
 namespace Wsm.Connection.RdpHost.Ax;
 
@@ -35,9 +36,14 @@ public sealed class RdpClientControl : UserControl
     private const int VkControl = 0x11;
     private const int VkMenu = 0x12;   // ALT
     private const int VkDelete = 0x2E;
+    private const int MinimumDesktopWidth = 1280;
+    private const int MinimumDesktopHeight = 720;
+    private const string CmsConnectMutexName = @"Local\WsmCmsRdpConnect";
 
     private readonly AxMsRdpClient10NotSafeForScripting _client;
     private volatile bool _connected;
+    private RdpSessionRequest? _request;
+    private Mutex? _cmsConnectMutex;
 
     public RdpClientControl()
     {
@@ -55,21 +61,37 @@ public sealed class RdpClientControl : UserControl
         _client.OnDisconnected += (_, args) =>
         {
             _connected = false;
+            ReleaseCmsConnectGate();
             Disconnected?.Invoke(this, new RdpDisconnectEventArgs(args.discReason));
         };
         _client.OnFatalError += (_, args) =>
         {
             _connected = false;
+            ReleaseCmsConnectGate();
             FatalError?.Invoke(this, args.errorCode);
         };
         _client.OnLogonError += (_, args) => LogonError?.Invoke(this, args.lError);
-        _client.OnLoginComplete += (_, _) => LogonComplete?.Invoke(this, EventArgs.Empty);
+        _client.OnLoginComplete += (_, _) =>
+        {
+            try
+            {
+                _ = CompleteLogonAfterDelayAsync().ContinueWith(
+                    task => ConnectionEventLog.Write("ContainerSessionReleaseTaskFailed", task.Exception?.ToString() ?? string.Empty),
+                    CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted,
+                    TaskScheduler.Default);
+            }
+            catch (Exception ex)
+            {
+                ConnectionEventLog.Write("ContainerSessionReleaseTaskFailed", ex.ToString());
+            }
+        };
     }
 
     /// <summary>Raised when the session connects.</summary>
     public event EventHandler? Connected;
 
-    /// <summary>Raised when the guest finishes logging on.</summary>
+    /// <summary>Raised after guest logon and any CMS post-logon preparation complete.</summary>
     public event EventHandler? LogonComplete;
 
     /// <summary>Raised when the session is disconnected (locally or remotely).</summary>
@@ -83,6 +105,110 @@ public sealed class RdpClientControl : UserControl
 
     /// <summary>Set when <see cref="ConnectAsync"/> could not present the session.</summary>
     public Exception? ConnectFailure { get; private set; }
+
+    /// <summary>Serializes CMS logon and release across connector processes without blocking this process's STA message pump.</summary>
+    private async Task AcquireCmsConnectGateAsync(CancellationToken cancellationToken)
+    {
+        var mutex = new Mutex(false, CmsConnectMutexName);
+        try
+        {
+            var deadline = DateTime.UtcNow.AddSeconds(120);
+            while (true)
+            {
+                bool acquired;
+                try
+                {
+                    acquired = mutex.WaitOne(0);
+                }
+                catch (AbandonedMutexException)
+                {
+                    acquired = true;
+                }
+
+                if (acquired)
+                {
+                    _cmsConnectMutex = mutex;
+                    return;
+                }
+
+                if (DateTime.UtcNow >= deadline)
+                {
+                    throw new TimeoutException("Timed out waiting for another CMS desktop to finish logging on.");
+                }
+
+                await Task.Delay(100, cancellationToken).ConfigureAwait(true);
+            }
+        }
+        catch
+        {
+            mutex.Dispose();
+            throw;
+        }
+    }
+
+    private void ReleaseCmsConnectGate()
+    {
+        var mutex = _cmsConnectMutex;
+        _cmsConnectMutex = null;
+        if (mutex is null)
+        {
+            return;
+        }
+
+        try
+        {
+            mutex.ReleaseMutex();
+        }
+        catch (Exception ex) when (ex is ApplicationException or ObjectDisposedException)
+        {
+            ConnectionEventLog.Write("ContainerSessionGateReleaseFailed", ex.Message);
+        }
+        finally
+        {
+            mutex.Dispose();
+        }
+    }
+
+    private async Task CompleteLogonAfterDelayAsync()
+    {
+        try
+        {
+            if (_request?.ReleaseContainerSessionAfterLogon == true)
+            {
+                ConnectionEventLog.Write("ContainerSessionReleaseScheduled", _request.VmId.ToString());
+                await Task.Delay(TimeSpan.FromSeconds(20));
+                ConnectionEventLog.Write("ContainerSessionReleaseStarted", _request.VmId.ToString());
+            }
+
+            await CompleteLogonAsync(ContainerComSession.ReleaseAfterLogon);
+        }
+        catch
+        {
+            ReleaseCmsConnectGate();
+            throw;
+        }
+    }
+
+    internal async Task CompleteLogonAsync(Func<Guid, Task> release)
+    {
+        try
+        {
+            if (_request is not null)
+            {
+                await ContainerSessionLogon.ReleaseAsync(_request, release);
+            }
+        }
+        catch (Exception ex)
+        {
+            ConnectionEventLog.Write("ContainerSessionReleaseFailed", $"{_request?.VmId}: {ex}");
+        }
+        finally
+        {
+            ReleaseCmsConnectGate();
+        }
+
+        LogonComplete?.Invoke(this, EventArgs.Empty);
+    }
 
     /// <summary>
     /// The strongly typed ActiveX client. Exposed to the test project so the
@@ -106,6 +232,11 @@ public sealed class RdpClientControl : UserControl
     {
         try
         {
+            if (request.ReleaseContainerSessionAfterLogon)
+            {
+                await AcquireCmsConnectGateAsync(cancellationToken).ConfigureAwait(true);
+            }
+
             object? endpoint = null;
             if (string.IsNullOrWhiteSpace(request.ServerAddress))
             {
@@ -142,6 +273,7 @@ public sealed class RdpClientControl : UserControl
         }
         catch (Exception ex)
         {
+            ReleaseCmsConnectGate();
             ConnectFailure = ex;
             throw;
         }
@@ -188,8 +320,9 @@ public sealed class RdpClientControl : UserControl
 
         try
         {
-            var width = Math.Max(Width, 200);
-            var height = Math.Max(Height, 150);
+            var useTcp = _request?.ServerAddress is { Length: > 0 };
+            var width = useTcp ? Math.Max(Width, MinimumDesktopWidth) : Math.Max(Width, 200);
+            var height = useTcp ? Math.Max(Height, MinimumDesktopHeight) : Math.Max(Height, 150);
             if (_client.DesktopWidth != width)
             {
                 _client.DesktopWidth = width;
@@ -228,6 +361,7 @@ public sealed class RdpClientControl : UserControl
         if (disposing)
         {
             Disconnect();
+            ReleaseCmsConnectGate();
         }
 
         base.Dispose(disposing);
@@ -244,6 +378,7 @@ public sealed class RdpClientControl : UserControl
     /// </summary>
     internal void ApplySettings(RdpSessionRequest request, IRdpRemoteAppSettings remoteAppSettings)
     {
+        _request = request;
         var advanced = _client.AdvancedSettings9;
 
         // Mirror the platform's own remote-session client: NLA is not used, the
@@ -273,6 +408,12 @@ public sealed class RdpClientControl : UserControl
         advanced.MaxReconnectAttempts = 5;
         advanced.RelativeMouseMode = true;
         advanced.VideoPlaybackMode = 0u;
+
+        if (!request.RemoteApp && request.ServerAddress is { Length: > 0 })
+        {
+            _client.DesktopWidth = Math.Max(Width, MinimumDesktopWidth);
+            _client.DesktopHeight = Math.Max(Height, MinimumDesktopHeight);
+        }
 
         _client.UserName = request.UserName;
         advanced.ClearTextPassword = request.Password;

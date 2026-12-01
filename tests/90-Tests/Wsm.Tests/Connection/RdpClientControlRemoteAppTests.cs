@@ -43,6 +43,46 @@ public sealed class RdpClientControlRemoteAppTests
     private static readonly TimeSpan StaTimeout = TimeSpan.FromSeconds(60);
 
     [Fact]
+    public void Apply_settings_does_not_override_the_pipe_desktop_size()
+    {
+        WithHostedControl(control =>
+        {
+            var width = control.Client.DesktopWidth;
+            var height = control.Client.DesktopHeight;
+
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+
+            Assert.Equal(width, control.Client.DesktopWidth);
+            Assert.Equal(height, control.Client.DesktopHeight);
+        });
+    }
+
+    [Fact]
+    public void Apply_settings_uses_the_control_size_for_a_full_desktop()
+    {
+        WithHostedControl(control =>
+        {
+            control.Bounds = new Rectangle(0, 0, 1264, 717);
+            var vmId = Guid.NewGuid();
+            control.ApplySettings(new RdpSessionRequest
+            {
+                SandboxId = vmId,
+                VmId = vmId,
+                PipeName = @"\\.\pipe\wsm-test",
+                ServerAddress = "192.0.2.10",
+                RemoteApp = false,
+            });
+
+            Assert.Equal(Math.Max(control.Width, 1280), control.Client.DesktopWidth);
+            Assert.Equal(Math.Max(control.Height, 720), control.Client.DesktopHeight);
+        }, new Size(1264, 717), owned: true);
+    }
+
+    [Fact]
     public void Apply_settings_uses_the_platform_credential_policy()
     {
         WithHostedControl(control =>
@@ -349,19 +389,33 @@ public sealed class RdpClientControlRemoteAppTests
     /// once the control is hosted and visible (that is when its handle, and with
     /// it the underlying OCX, is created).
     /// </summary>
-    private static void WithHostedControl(Action<RdpClientControl> action) => RunSta(() =>
+    internal static void WithHostedControl(Action<RdpClientControl> action, Size? hostSize = null, bool owned = false) => RunSta(() =>
     {
         using var host = new Form
         {
             ShowInTaskbar = false,
             StartPosition = FormStartPosition.Manual,
             Location = new Point(-32000, -32000),
-            Size = new Size(200, 150),
+            Size = hostSize ?? new Size(200, 150),
         };
 
+        using var owner = new Form
+        {
+            ShowInTaskbar = false,
+            StartPosition = FormStartPosition.Manual,
+            Location = new Point(-32000, -32000),
+        };
         using var control = new RdpClientControl { Dock = DockStyle.Fill };
         host.Controls.Add(control);
-        host.Show();
+        if (owned)
+        {
+            owner.Show();
+            host.Show(owner);
+        }
+        else
+        {
+            host.Show();
+        }
         System.Windows.Forms.Application.DoEvents();
 
         action(control);

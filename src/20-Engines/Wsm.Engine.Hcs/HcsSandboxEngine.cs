@@ -305,8 +305,9 @@ internal sealed class HcsSandboxEngine : ISandboxEngine, ISingletonDependency
                 // Open TCP RDP on the guest's NIC, but only when the sandbox opted
                 // into TCP: the named-pipe (EnhancedModeVideo) transport arbitrates
                 // a single interactive session across ALL sandboxes on the host, so
-                // parallel connects kick each other off, while TCP 3389 has no such
-                // global arbitration. The pipe stays the default: it is faster
+                // parallel connects kick each other off. TCP guests have independent
+                // RDP listeners, and the connector releases the CMS host's legacy
+                // session-arbitration slot after each logon. The pipe stays the default: it is faster
                 // (VMBus, no TCP stack or ICS NAT) and needs no guest changes. A
                 // requested TCP transport that never comes up fails the start —
                 // silently staying on the pipe would surface later as exactly the

@@ -2054,3 +2054,20 @@ WinUI 的 Desktop 按钮选择 `frame-buffer`，Windows (RAIL) 按钮选择 `win
 - 测试容器已停止，没有打开宿主查看器、截取宿主桌面或模拟宿主输入；未出现 `0x80370106`，未修改 `src/20-Engines/Wsm.Engine.Hcs/`。
 
 证据：`artifacts/process-isolate-20261118/explorer/` 与 `artifacts/process-isolate-20261118/explorer-probe/`。
+
+
+---
+
+## 36. CMS 多实例桌面与 WinUI 3 宿主（2026-12-01）
+
+CMS 快照恢复后的第二台 HCS VM 在 TCP RDP 登录时返回 Win32 1220。guest 侧调用链为 `WinStationNegotiateSession` → LSM `RpcGetRequestForWinlogon` → `ContainerCom_AskForSession`；宿主 LSM 的 `ContainerSessionServer::IncreaseTotalSessionCount` 使用全局会话数上限 1，因此改 VM GUID、`Licensing.ContainerID`、注册表、完整 HvSocket 服务表或重启 TermService 均不能解除限制。直接重启 LSM 也不可停止；CMS 恢复时它已经缓存 `ContainerMode=1`。
+
+有效路径是在**真实桌面登录完成后**，由该 guest 通过 `ncacn_hvsocket:parent` 调用 `ContainerCom_SessionLoggedOff`（接口 `c938b419-5092-4385-8360-7cdc9625976a`，opnum 1），释放一个逻辑仲裁名额而不注销实际桌面。无会话时预先调用不能得到可用结果；补偿调用 `ContainerCom_AskForSession` 返回 353（已达到会话最大数），所以不会把宿主计数恢复为真实会话数。该计数现在明确只是逻辑配额，这是实现多实例所接受的取舍。
+
+产品实现保留 CMS activity-only，不改走 direct-HCS：MIDL/MSVC 构建的静态 x64 客户端嵌入 `Wsm.Hcs.Interop`，登录后经 base64/`certutil` 送入 guest 并执行。`Local\WsmCmsRdpConnect` 命名互斥体跨进程串行化“连接 → 20 秒会话稳定 → 释放”，断开、失败和释放完成都会解锁，避免同时启动时其中一台先占名额。
+
+WinUI 3 的白屏不是 RDP 登录失败：窗口树中的 ActiveX 可见且尺寸正确，但直接作为 WinUI 子 HWND 时被背景覆盖。现在改为 WinForms `Show(IWin32Window)` 的 owned popup，按 Surface 的屏幕坐标定位，保留 WinUI 工具栏与生命周期。首次桌面协商至少使用 1280×720，防止默认 300×300；此显式尺寸只用于 TCP，Pipe 保留原增强模式行为。
+
+真实 `Wsm.Service.Host + wsm start/connect --service` 验收中，两台同时启动的 WPF/WinForms 桌面和两台同时启动的 WinUI 3 桌面都完成登录并显示实际桌面，guest 均有活动会话和 Explorer。单实例 Pipe 也通过；RAIL 产生宿主 `RAIL_WINDOW`（远程 Windows 文件资源管理器）。最终解决方案构建通过，`Wsm.Tests` 为 635/635。
+
+证据：`artifacts/hcs-connectors-20261120/winforms-multi-process-tcp/python-product-cli-multi/`、`python-product-cli-winui-2-multi/`、`python-single-pipe/`、`python-rail-single/`。

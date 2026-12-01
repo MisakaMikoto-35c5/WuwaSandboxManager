@@ -182,6 +182,23 @@ public sealed class SessionLauncherTests
     }
 
     [Fact]
+    public async Task Hcs_tcp_desktop_releases_the_container_session_after_logon()
+    {
+        var runtime = Runtime() with
+        {
+            Transport = RdpTransportKind.Tcp,
+            IpAddress = "172.21.80.101",
+            IpAddresses = ["172.21.80.101"],
+        };
+        var host = new FakeRdpHost();
+
+        await Launcher(host, new FakeRailClientHost()).LaunchAsync(
+            runtime.SandboxId, runtime, SandboxConnectionMode.FullDesktop, SandboxEngineKind.HcsSandbox);
+
+        Assert.True(Assert.Single(host.Requests).ReleaseContainerSessionAfterLogon);
+    }
+
+    [Fact]
     public async Task Throws_when_a_tcp_desktop_runtime_has_no_address()
     {
         var runtime = Runtime() with { Transport = RdpTransportKind.Tcp };

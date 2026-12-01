@@ -131,6 +131,10 @@ internal sealed class SessionLauncher : ISessionLauncher, ISingletonDependency
         CancellationToken cancellationToken)
     {
         var request = RdpSessionRequestFactory.Create(id, runtime, mode);
+        if (engineKind == SandboxEngineKind.HcsSandbox && request.ServerAddress is { Length: > 0 } && !request.RemoteApp)
+        {
+            request = request with { ReleaseContainerSessionAfterLogon = true };
+        }
 
         var endpoint = request.ServerAddress is { Length: > 0 }
             ? $"{request.ServerAddress}:{request.ServerPort}"

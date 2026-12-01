@@ -122,8 +122,12 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
   生命周期均为 VM 级：重启 = 先 `StopAsync` 再 `StartAsync`；关机 / 强制关机 = `StopAsync`（引擎自身会从
   ACPI 优雅关机升级为 terminate）；开机 = `StartAsync`。操作经 `IRdpSandboxControl`（应用层）执行。
 - **全屏模式**：工具栏切换（WPF 为无边框最大化 + F11/Esc；WinUI 3 用 `AppWindow` 的 `FullScreenPresenter`）。
-- **窗口缩放**：RDP 表面随窗口自适应（控制填充 + `SmartSizing`，并在缩放后同步 `DesktopWidth/Height`），修复了
-  之前改变窗口大小内容尺寸不变的问题。
+- **窗口缩放**：RDP 表面随窗口自适应。会话桌面尺寸在**连接前**按承载表面的**物理像素**钉死
+  （`RdpClientControl.SetSurfaceSize` → `DesktopWidth/Height`），连接后的窗口缩放改用文档化的
+  `IMsRdpClient9.UpdateSessionDisplaySettings`（100% 缩放因子，1:1 像素），尺寸未变化时不重复下发。
+  此前 WinUI 3 连接器在 XAML **首次布局之前**就连接、之后只改 `DesktopWidth/Height`（文档规定仅连接前有效），
+  来宾桌面停留在极小尺寸并被 `SmartSizing` 放大 ⇒ 画面模糊；WPF 连接器在 `Loaded`（布局完成后）才连接，
+  所以同一控件在那边是清晰的。
 
 > 注意：`mstscax` 是 ActiveX 控件，WinUI 3 **没有**原生的 ActiveX 承载能力；WinUI 3 连接器把
 > `mstscax`（经 `Wsm.Connection.RdpHost.Ax` 的 WinForms 控件）作为子 HWND 挂到 WinUI 窗口上。这依赖

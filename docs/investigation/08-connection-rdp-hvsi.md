@@ -309,3 +309,45 @@ WPF connector (`Wsm.Connection.RdpHost.Wpf`), and the WinUI 3 connector
 child HWND). Selection comes from `ui-settings.json` (`RdpConnector`) or `WSM_RDP_CONNECTOR`. The
 toolbar exposes Ctrl+Alt+Del, restart, shutdown, force shutdown and power on, plus full screen and
 live resize.
+
+### 9.1 WinUI 3 连接器画面模糊的根因 / Why the WinUI 3 picture was soft
+
+**中文**：现象是 **WinUI 3 连接器的 RDP 画面模糊，而 WPF（WinForms 承载）连接器清晰**，工具栏文字锐利、
+100% 显示缩放下**连接后立刻模糊**。⇒ 不是 DPI 虚拟化，也不是 DIP→物理像素换算，而是 **`mstscax` 的
+`SmartSizing` 把小于窗口的来宾桌面放大**。证据链：
+
+1. `mstscax` 在 **`Connect`** 时决定会话桌面尺寸；未显式设置 `DesktopWidth`/`DesktopHeight` 时取**控件当时的尺寸**
+   （Microsoft Learn：*"if a desktop height is not specified … set to the height of the control"*）。
+2. WinUI 连接器当时在 **`Window.Activated`** 里启动会话。WinUI 3 首次激活时 XAML 可能**尚未完成首次布局**
+   （`ActualWidth` 在首次布局前为 0），于是弹窗被定位成 1×1（`Math.Max(1, …)`）或停留在 WinForms 默认 300×300，
+   会话按这个尺寸协商；布局随后完成只改了承载窗口大小。
+3. 之后的补偿调用改的是**已连接会话**的 `DesktopWidth`/`DesktopHeight`，而文档规定二者**必须在 `Connect` 前**设置；
+   连接后应使用 `IMsRdpClient9.UpdateSessionDisplaySettings`。因此桌面尺寸追不回来，`SmartSizing` 持续放大画面。
+4. WPF 连接器在 **`Window.Loaded`**（布局完成后）才创建控件并连接 ⇒ 控件尺寸已是最终尺寸 ⇒ 1:1 清晰。
+
+**修复**：连接延后到 surface 被测量之后（`Loaded`/`SizeChanged`）；未测量（<64px）时既不定位也不连接；
+连接前用 `SetSurfaceSize(物理像素)` 把桌面尺寸钉死（命名管道与 TCP 都钉）；连接后的缩放走
+`UpdateSessionDisplaySettings`（桌面=物理=1:1，缩放因子 100%）并对缩放风暴做 150ms 合并与去重；
+失败（容器/帧缓冲会话拒绝动态缩放）时降级回连接前属性并保留 `SmartSizing` 兜底。判定字段写入
+`%LOCALAPPDATA%\WindowsSandboxManager\rdp-events.log`：`SurfaceGeometry`（DIP/scale/物理矩形）、
+`DesktopSizePinned`（连接前钉死的尺寸与传输）、`DesktopSize`（应用结果与路径）、
+`SessionDisplayUpdateFailed`/`SessionDisplayUpdateFallback`（降级）。**正常时 `SurfaceGeometry` 的
+`w×h` 与 `DesktopSize` 的 `target` 相等**，即像素 1:1。
+
+**English**: The symptom was a **soft RDP picture in the WinUI 3 connector while the WPF (WinForms-hosted)
+connector was crisp**: crisp WinUI toolbar text and immediate softness at 100% display scaling. That rules
+out DPI virtualization and the DIP→physical conversion; the picture was **`SmartSizing` upscaling a guest
+desktop smaller than its window**. Chain of evidence: `mstscax` fixes the session desktop at `Connect`
+(and falls back to the control's size), the WinUI connector used to start the session in
+`Window.Activated` — before WinUI 3 had laid the XAML surface out — so the popup was positioned as 1×1 (or
+kept WinForms' default size) and the session was negotiated against it; the later compensation only changed
+`DesktopWidth`/`DesktopHeight` on a **connected** session, which Microsoft documents as pre-connect only
+(`IMsRdpClient9.UpdateSessionDisplaySettings` is the live API), so the guest desktop never caught up. The
+WPF connector connects in `Window.Loaded` (after layout), which is why the same control is crisp there.
+The fix defers the session start until the surface is measured, refuses to position/connect an unmeasured
+(<64 px) surface, pins the desktop size from the physical surface before `Connect` (both transports), and
+uses `UpdateSessionDisplaySettings` for live resizes with a 150 ms coalescer, de-duplication and a fallback
+to the pre-connect properties (keeping `SmartSizing` as the safety net). `rdp-events.log` now records
+`SurfaceGeometry`, `DesktopSizePinned`, `DesktopSize` and the failure fallbacks; a healthy session shows the
+same `w×h` in `SurfaceGeometry` and `DesktopSize`, i.e. one device pixel per surface pixel.
+

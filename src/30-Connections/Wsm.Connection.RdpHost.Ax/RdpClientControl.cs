@@ -38,12 +38,26 @@ public sealed class RdpClientControl : UserControl
     private const int VkDelete = 0x2E;
     private const int MinimumDesktopWidth = 1280;
     private const int MinimumDesktopHeight = 720;
+    private const int MinimumPipeDesktopWidth = 200;
+    private const int MinimumPipeDesktopHeight = 150;
+
+    /// <summary>
+    /// The smallest surface size, in physical pixels, the host may pin the
+    /// session desktop to. Smaller values are treated as "not measured yet":
+    /// pinning a 1 x 1 surface is what turns the guest desktop into a
+    /// <c>SmartSizing</c>-upscaled, blurry image.
+    /// </summary>
+    private const int MinimumPinnedSurfacePixels = 16;
+
     private const string CmsConnectMutexName = @"Local\WsmCmsRdpConnect";
 
     private readonly AxMsRdpClient10NotSafeForScripting _client;
     private volatile bool _connected;
     private RdpSessionRequest? _request;
     private Mutex? _cmsConnectMutex;
+    private (int Width, int Height)? _surfaceSize;
+    private (int Width, int Height)? _appliedDesktopSize;
+    private IRdpSessionDisplay? _sessionDisplay;
 
     public RdpClientControl()
     {
@@ -308,37 +322,156 @@ public sealed class RdpClientControl : UserControl
     }
 
     /// <summary>
-    /// Re-applies the remote desktop size after the hosting surface was resized,
-    /// so the guest desktop follows the window. No-op until connected.
+    /// Records the physical pixel size of the surface that hosts the control and
+    /// pins the guest desktop to it.
+    /// <para>
+    /// A host that embeds the control in its own window (the WinUI 3 connector's
+    /// owned popup) knows the exact surface size in device pixels; the control's
+    /// own <see cref="Control.Width"/> is only trustworthy once WinForms has
+    /// laid out that popup, which can be later than the moment the session is
+    /// connected. Pinning the size removes that timing dependency: the desktop
+    /// is negotiated against the surface, not against whatever bounds the hosted
+    /// control happened to have when <c>Connect</c> ran.
+    /// </para>
+    /// <para>
+    /// This only records the size. Before the connection it is applied by
+    /// <see cref="ApplySettings(RdpSessionRequest)"/>; on a connected session the
+    /// host calls <see cref="UpdateRemoteDesktopSize"/> (usually after coalescing
+    /// a resize burst) to push it to the guest.
+    /// </para>
     /// </summary>
-    public void UpdateRemoteDesktopSize()
+    public void SetSurfaceSize(int widthPixels, int heightPixels)
     {
-        if (_client is null || !IsConnected)
+        if (widthPixels < MinimumPinnedSurfacePixels || heightPixels < MinimumPinnedSurfacePixels)
         {
+            // Not measured yet: never pin a degenerate desktop.
             return;
         }
 
+        _surfaceSize = (widthPixels, heightPixels);
+    }
+
+    /// <summary>
+    /// Re-applies the remote desktop size after the hosting surface was resized,
+    /// so the guest desktop follows the window.
+    /// <para>
+    /// Before the session connects this writes <c>DesktopWidth</c>/<c>DesktopHeight</c>
+    /// (the only supported way to choose the desktop size). Once connected it
+    /// uses <c>IMsRdpClient9.UpdateSessionDisplaySettings</c>: Microsoft documents
+    /// the two properties as pre-connect only, so relying on them after
+    /// <c>Connect</c> leaves a smaller guest desktop that <c>SmartSizing</c>
+    /// stretches over the window — a blurry picture. The size is only pushed
+    /// when it actually changed, so a layout storm cannot flood the session with
+    /// resize requests.
+    /// </para>
+    /// </summary>
+    public void UpdateRemoteDesktopSize() => UpdateRemoteDesktopSize(_sessionDisplay, IsConnected);
+
+    /// <summary>
+    /// Testable core of <see cref="UpdateRemoteDesktopSize"/>: the host passes a
+    /// session-display sink (or <c>null</c> for the real ActiveX one) and whether
+    /// the session is connected, so both branches can be asserted without a live
+    /// sandbox.
+    /// </summary>
+    internal void UpdateRemoteDesktopSize(IRdpSessionDisplay? display, bool connected)
+    {
         try
         {
-            var useTcp = _request?.ServerAddress is { Length: > 0 };
-            var width = useTcp ? Math.Max(Width, MinimumDesktopWidth) : Math.Max(Width, 200);
-            var height = useTcp ? Math.Max(Height, MinimumDesktopHeight) : Math.Max(Height, 150);
-            if (_client.DesktopWidth != width)
+            var target = ResolveTargetDesktopSize();
+            if (target is not { } size)
             {
-                _client.DesktopWidth = width;
+                return;
             }
 
-            if (_client.DesktopHeight != height)
+            if (_appliedDesktopSize == size)
             {
-                _client.DesktopHeight = height;
+                return;
             }
+
+            // A live session that supports dynamic display updates renegotiates the
+            // guest desktop; a RemoteApp session has no full desktop to resize, and
+            // refusing sessions keep the pre-connect properties below.
+            if (connected && _request?.RemoteApp != true)
+            {
+                try
+                {
+                    (display ??= _sessionDisplay ??= new AxRdpSessionDisplay(_client))
+                        .UpdateDisplay(size.Width, size.Height);
+                    _appliedDesktopSize = size;
+                    ConnectionEventLog.Write(
+                        "DesktopSize",
+                        $"target={size.Width}x{size.Height} surface={DescribeSurface()} connected=True path=live");
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    // Container/framebuffer sessions may refuse a live resize;
+                    // fall through to the connect-time properties and SmartSizing.
+                    ConnectionEventLog.Write(
+                        "SessionDisplayUpdateFallback",
+                        $"{size.Width}x{size.Height}: {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+
+            ApplyConnectTimeDesktopSize(size);
+            ConnectionEventLog.Write(
+                "DesktopSize",
+                $"target={size.Width}x{size.Height} surface={DescribeSurface()} connected={connected} " +
+                $"path={(connected ? "fallback" : "connect-time")}");
         }
-        catch
+        catch (Exception ex)
         {
-            // Container/framebuffer sessions may refuse a live resize; SmartSizing
-            // still scales the remote image to the control.
+            ConnectionEventLog.Write("DesktopSizeFailed", ex.ToString());
         }
     }
+
+    /// <summary>
+    /// The desktop size the session should use, or null when no request is known
+    /// yet. The pinned surface size wins over the hosted control's bounds, so the
+    /// desktop never depends on when WinForms laid the hosted popup out.
+    /// </summary>
+    private (int Width, int Height)? ResolveTargetDesktopSize()
+    {
+        var request = _request;
+        if (request is null)
+        {
+            return null;
+        }
+
+        var useTcp = request.ServerAddress is { Length: > 0 };
+        var width = _surfaceSize?.Width ?? Width;
+        var height = _surfaceSize?.Height ?? Height;
+
+        if (request.RemoteApp)
+        {
+            // RAIL presents remote windows, not a desktop: keep the historical
+            // behaviour of only carrying the size through the connect-time
+            // properties, without a live display renegotiation.
+            return (width, height);
+        }
+
+        return useTcp
+            ? (Math.Max(width, MinimumDesktopWidth), Math.Max(height, MinimumDesktopHeight))
+            : (Math.Max(width, MinimumPipeDesktopWidth), Math.Max(height, MinimumPipeDesktopHeight));
+    }
+
+    private void ApplyConnectTimeDesktopSize((int Width, int Height) size)
+    {
+        if (_client.DesktopWidth != size.Width)
+        {
+            _client.DesktopWidth = size.Width;
+        }
+
+        if (_client.DesktopHeight != size.Height)
+        {
+            _client.DesktopHeight = size.Height;
+        }
+
+        _appliedDesktopSize = size;
+    }
+
+    private string DescribeSurface()
+        => _surfaceSize is { } surface ? $"{surface.Width}x{surface.Height}" : "unset";
 
     /// <summary>Disconnects the client gracefully (best effort).</summary>
     public void Disconnect()
@@ -409,10 +542,30 @@ public sealed class RdpClientControl : UserControl
         advanced.RelativeMouseMode = true;
         advanced.VideoPlaybackMode = 0u;
 
-        if (!request.RemoteApp && request.ServerAddress is { Length: > 0 })
+        // The desktop size must be chosen before Connect. When the host pinned the
+        // physical surface size, that is the authoritative size for every transport
+        // (the named-pipe transport reaches the same RDP endpoint a TCP session does,
+        // so it negotiates its desktop the same way — and leaving it to the hosted
+        // control's bounds is exactly what produced an upscaled, blurry desktop when
+        // the connector connected before WinForms had laid the popup out). Without a
+        // pinned size the historical behaviour is kept: only a TCP full-desktop
+        // session derives its size from the hosted control.
+        if (!request.RemoteApp)
         {
-            _client.DesktopWidth = Math.Max(Width, MinimumDesktopWidth);
-            _client.DesktopHeight = Math.Max(Height, MinimumDesktopHeight);
+            if (_surfaceSize is not null && ResolveTargetDesktopSize() is { } pinned)
+            {
+                ApplyConnectTimeDesktopSize(pinned);
+                ConnectionEventLog.Write(
+                    "DesktopSizePinned",
+                    $"target={pinned.Width}x{pinned.Height} surface={DescribeSurface()} " +
+                    $"transport={(request.ServerAddress is { Length: > 0 } ? "tcp" : "pipe")}");
+            }
+            else if (request.ServerAddress is { Length: > 0 })
+            {
+                ApplyConnectTimeDesktopSize((
+                    Math.Max(Width, MinimumDesktopWidth),
+                    Math.Max(Height, MinimumDesktopHeight)));
+            }
         }
 
         _client.UserName = request.UserName;

@@ -1,5 +1,5 @@
-using System.Runtime.InteropServices;
 using Microsoft.Extensions.Localization;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -19,10 +19,23 @@ namespace Wsm.Rdp.WinUI;
 /// WinUI 3; the RDP surface is the shared <c>mstscax</c> ActiveX control hosted
 /// in an owned WinForms popup positioned over the <c>Surface</c> region on every
 /// layout, resize and window move.
+/// <para>
+/// The popup is a real top-level window, so <c>mstscax</c> negotiates its guest
+/// desktop against the popup's size at <c>Connect</c> time. That makes the
+/// order of operations load-bearing: the popup is created and sized from a
+/// <b>measured</b> surface, and the physical surface size is pinned on the
+/// control before the connection starts. Connecting earlier (for example on the
+/// window's first activation, before XAML has laid the surface out) left the
+/// session at a degenerate desktop that <c>SmartSizing</c> stretched over the
+/// window — a permanently soft picture.
+/// </para>
 /// </summary>
 public sealed partial class ConnectorWindow : Window
 {
     private static readonly TimeSpan EndpointTimeout = TimeSpan.FromSeconds(30);
+
+    /// <summary>Matches the WPF connector's resize coalescing delay.</summary>
+    private static readonly TimeSpan ResizeCoalesceDelay = TimeSpan.FromMilliseconds(150);
 
     private readonly RdpSessionRequest _request;
     private readonly IRdpSandboxControl? _control;
@@ -34,6 +47,10 @@ public sealed partial class ConnectorWindow : Window
     private System.Windows.Forms.Form? _activeXHost;
     private IRdpBaseConnector? _connector;
     private nint _activeXHandle;
+    private DispatcherQueueTimer? _resizeTimer;
+    private XamlRoot? _observedXamlRoot;
+    private RdpPixelRect _surfaceRect;
+    private bool _hasSurfaceRect;
     private bool _started;
     private bool _busy;
     private bool _fullScreen;
@@ -54,38 +71,93 @@ public sealed partial class ConnectorWindow : Window
         InitializeComponent();
 
         Title = string.IsNullOrWhiteSpace(request.WindowTitle) ? "Windows Sandbox" : request.WindowTitle;
-        try
-        {
-            AppWindow.Resize(new SizeInt32(1280, 800));
-        }
-        catch
-        {
-            // Sizing is cosmetic.
-        }
+        ApplyInitialWindowSize(1280, 800);
 
         ApplyLocalization();
 
-        Surface.SizeChanged += (_, _) => PositionActiveX();
-        Root.LayoutUpdated += (_, _) => PositionActiveX();
-        AppWindow.Changed += (_, _) => PositionActiveX();
-        Activated += OnFirstActivated;
+        // The session starts once the surface is measured (Loaded/SizeChanged), not
+        // on the window's first activation: at activation time the XAML tree may not
+        // have been laid out yet, and a 0-sized surface cannot host the session.
+        Surface.Loaded += OnSurfaceLoaded;
+        Surface.SizeChanged += OnSurfaceSizeChanged;
+        AppWindow.Changed += OnAppWindowChanged;
+        Activated += OnWindowActivated;
         Closed += OnClosed;
     }
 
     // ----------------------------- Startup -----------------------------
 
-    private async void OnFirstActivated(object sender, WindowActivatedEventArgs args)
+    private void OnSurfaceLoaded(object sender, RoutedEventArgs e)
     {
-        if (_started)
+        ObserveXamlRoot();
+        EnsureSessionStarted();
+    }
+
+    private void OnSurfaceSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        if (!EnsureSessionStarted())
         {
             return;
         }
 
-        _started = true;
-        Activated -= OnFirstActivated;
+        PositionActiveX();
+    }
 
-        StartActiveX();
-        await ConnectAsync();
+    private void OnWindowActivated(object sender, WindowActivatedEventArgs args)
+    {
+        ObserveXamlRoot();
+
+        // Fallback for the case where the first layout pass and the first
+        // activation interleave: once the surface has a size, start the session.
+        if (EnsureSessionStarted())
+        {
+            PositionActiveX();
+        }
+    }
+
+    private void OnAppWindowChanged(AppWindow sender, AppWindowChangedEventArgs args)
+    {
+        if (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange || args.DidVisibilityChange)
+        {
+            PositionActiveX();
+        }
+    }
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args) => PositionActiveX();
+
+    /// <summary>
+    /// Starts the hosted ActiveX control and the connection exactly once, and only
+    /// once the surface has a usable size. Returns true when the session has been
+    /// started (or is already running).
+    /// </summary>
+    private bool EnsureSessionStarted()
+    {
+        if (_started)
+        {
+            return true;
+        }
+
+        if (!TryMeasureSurface(out var rect))
+        {
+            return false;
+        }
+
+        _started = true;
+        try
+        {
+            StartActiveX(rect);
+        }
+        catch (Exception ex)
+        {
+            ShowOverlay(
+                Text("RdpConnector.LostTitle", "Connection lost"),
+                Text("RdpConnector.ConnectFailedBody", "The session could not be presented."),
+                ex.Message);
+            return true;
+        }
+
+        _ = ConnectAsync();
+        return true;
     }
 
     private void ApplyLocalization()
@@ -105,72 +177,244 @@ public sealed partial class ConnectorWindow : Window
         return value.ResourceNotFound ? fallback : value.Value;
     }
 
-    // ----------------------------- ActiveX hosting -----------------------------
-
-    private void StartActiveX()
+    /// <summary>
+    /// Sizes the initial window in DIPs. <see cref="AppWindow.Resize"/> takes
+    /// physical pixels, so the same DIP size as the WPF connector is converted
+    /// with the monitor's scale factor.
+    /// </summary>
+    private void ApplyInitialWindowSize(int widthDips, int heightDips)
     {
-        System.Windows.Forms.Application.EnableVisualStyles();
-        System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
-        var host = WindowNative.GetWindowHandle(this);
-        var activeXHost = new System.Windows.Forms.Form
+        try
         {
-            FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
-            ShowInTaskbar = false,
-            StartPosition = System.Windows.Forms.FormStartPosition.Manual,
-            BackColor = System.Drawing.Color.Black,
-        };
-        _activeXHost = activeXHost;
-
-        var activeX = new RdpClientControl { Dock = System.Windows.Forms.DockStyle.Fill };
-        activeX.Connected += OnSessionConnected;
-        activeX.LogonComplete += OnSessionLogonComplete;
-        activeX.Disconnected += OnSessionDisconnected;
-        activeX.FatalError += OnSessionFatalError;
-        activeX.LogonError += OnSessionLogonError;
-        activeXHost.Controls.Add(activeX);
-
-        _activeX = activeX;
-        _activeXHandle = activeXHost.Handle;
-        _ = activeX.Handle;
-        activeXHost.Show(new HwndOwner(host));
-        PositionActiveX();
+            var scale = ResolveRasterizationScale();
+            AppWindow.Resize(new SizeInt32(
+                (int)Math.Round(widthDips * scale),
+                (int)Math.Round(heightDips * scale)));
+        }
+        catch
+        {
+            // Sizing is cosmetic.
+        }
     }
 
-    private void PositionActiveX()
+    // ----------------------------- Surface geometry -----------------------------
+
+    /// <summary>
+    /// Maps the XAML surface to the physical-pixel rectangle the popup covers.
+    /// Returns false while the surface has not been measured (its
+    /// <c>ActualWidth</c> is 0 before the first layout pass), so no caller can
+    /// position — or connect — the session at a degenerate size.
+    /// </summary>
+    private bool TryMeasureSurface(out RdpPixelRect rect)
     {
-        if (_activeXHandle == 0 || Root.XamlRoot is null)
+        rect = default;
+
+        var width = Surface.ActualWidth;
+        var height = Surface.ActualHeight;
+        if (!(width > 0) || !(height > 0))
+        {
+            return false;
+        }
+
+        var owner = WindowNative.GetWindowHandle(this);
+        if (owner == nint.Zero)
+        {
+            return false;
+        }
+
+        Rect bounds;
+        try
+        {
+            bounds = Surface
+                .TransformToVisual(Root)
+                .TransformBounds(new Rect(0, 0, width, height));
+        }
+        catch
+        {
+            // Not in the visual tree yet.
+            return false;
+        }
+
+        var origin = new NativeMethods.Point();
+        if (!NativeMethods.ClientToScreen(owner, ref origin))
+        {
+            return false;
+        }
+
+        return RdpSurfaceGeometry.TryMapToPixels(
+            bounds.X,
+            bounds.Y,
+            bounds.Width,
+            bounds.Height,
+            ResolveRasterizationScale(),
+            origin.X,
+            origin.Y,
+            out rect);
+    }
+
+    private double ResolveRasterizationScale()
+    {
+        var scale = Root.XamlRoot?.RasterizationScale ?? 0;
+        if (double.IsNaN(scale) || double.IsInfinity(scale) || scale <= 0)
+        {
+            var dpi = NativeMethods.GetDpiForWindow(WindowNative.GetWindowHandle(this));
+            scale = dpi > 0 ? dpi / 96.0 : 1.0;
+        }
+
+        return scale;
+    }
+
+    private void ObserveXamlRoot()
+    {
+        var xamlRoot = Root.XamlRoot;
+        if (xamlRoot is null || ReferenceEquals(xamlRoot, _observedXamlRoot))
         {
             return;
         }
 
-        try
+        if (_observedXamlRoot is not null)
         {
-            var bounds = Surface
-                .TransformToVisual(Root)
-                .TransformBounds(new Rect(0, 0, Surface.ActualWidth, Surface.ActualHeight));
-            var scale = Root.XamlRoot.RasterizationScale;
-            var origin = new NativeMethods.Point();
-            NativeMethods.ClientToScreen(WindowNative.GetWindowHandle(this), ref origin);
+            _observedXamlRoot.Changed -= OnXamlRootChanged;
+        }
 
-            NativeMethods.SetWindowPos(
-                _activeXHandle,
-                nint.Zero,
-                origin.X + (int)Math.Round(bounds.X * scale),
-                origin.Y + (int)Math.Round(bounds.Y * scale),
-                Math.Max(1, (int)Math.Round(bounds.Width * scale)),
-                Math.Max(1, (int)Math.Round(bounds.Height * scale)),
-                NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+        _observedXamlRoot = xamlRoot;
+        xamlRoot.Changed += OnXamlRootChanged;
+    }
 
-            if (_activeXHost is not null && _activeX is not null)
+    private static void MoveActiveX(nint handle, RdpPixelRect rect)
+        => NativeMethods.SetWindowPos(
+            handle,
+            nint.Zero,
+            rect.X,
+            rect.Y,
+            rect.Width,
+            rect.Height,
+            NativeMethods.SwpNoZOrder | NativeMethods.SwpNoActivate);
+
+    private void PositionActiveX(bool force = false)
+    {
+        if (_activeXHandle == 0)
+        {
+            return;
+        }
+
+        if (!TryMeasureSurface(out var rect))
+        {
+            // First layout pass, or a zero-size window: leave the popup alone rather
+            // than collapsing it (a 1 x 1 popup is what produced a stretched desktop).
+            return;
+        }
+
+        if (!force && _hasSurfaceRect && rect == _surfaceRect)
+        {
+            return;
+        }
+
+        _surfaceRect = rect;
+        _hasSurfaceRect = true;
+        MoveActiveX(_activeXHandle, rect);
+
+        if (_activeXHost is not null && _activeX is not null)
+        {
+            _activeX.Bounds = _activeXHost.DisplayRectangle;
+            _activeX.SetSurfaceSize(rect.Width, rect.Height);
+        }
+
+        if (_activeX?.IsConnected == true)
+        {
+            ScheduleDesktopResize();
+        }
+    }
+
+    /// <summary>
+    /// Coalesces a resize burst into one live session resize, like the WPF
+    /// connector does: each push renegotiates the guest display, so it must not
+    /// run once per layout tick.
+    /// </summary>
+    private void ScheduleDesktopResize()
+    {
+        if (_resizeTimer is null)
+        {
+            var queue = DispatcherQueue.GetForCurrentThread();
+            if (queue is null)
             {
-                _activeX.Bounds = _activeXHost.DisplayRectangle;
+                _activeX?.UpdateRemoteDesktopSize();
+                return;
             }
 
-            _activeX?.UpdateRemoteDesktopSize();
+            _resizeTimer = queue.CreateTimer();
+            _resizeTimer.Interval = ResizeCoalesceDelay;
+            _resizeTimer.IsRepeating = false;
+            _resizeTimer.Tick += (_, _) =>
+            {
+                _resizeTimer?.Stop();
+                if (_hasSurfaceRect)
+                {
+                    LogSurfaceRect(_surfaceRect);
+                }
+
+                _activeX?.UpdateRemoteDesktopSize();
+            };
         }
-        catch
+
+        _resizeTimer.Stop();
+        _resizeTimer.Start();
+    }
+
+    private void LogSurfaceRect(RdpPixelRect rect)
+        => ConnectionEventLog.Write(
+            "SurfaceGeometry",
+            $"dips={Surface.ActualWidth:0.#}x{Surface.ActualHeight:0.#} " +
+            $"scale={ResolveRasterizationScale():0.###} " +
+            $"x={rect.X} y={rect.Y} w={rect.Width} h={rect.Height}");
+
+    // ----------------------------- ActiveX hosting -----------------------------
+
+    private void StartActiveX(RdpPixelRect rect)
+    {
+        // WinForms provides only the ActiveX host window here. Creating it under a
+        // per-monitor-V2 thread context keeps the popup on the same pixel-space
+        // contract as the WinUI window at every display scale.
+        using (NativeMethods.UsePerMonitorAwareDpi())
         {
-            // Lay-out runs frequently; a transient failure is not fatal.
+            System.Windows.Forms.Application.EnableVisualStyles();
+            System.Windows.Forms.Application.SetCompatibleTextRenderingDefault(false);
+
+            var owner = WindowNative.GetWindowHandle(this);
+            var activeXHost = new System.Windows.Forms.Form
+            {
+                FormBorderStyle = System.Windows.Forms.FormBorderStyle.None,
+                ShowInTaskbar = false,
+                StartPosition = System.Windows.Forms.FormStartPosition.Manual,
+                AutoScaleMode = System.Windows.Forms.AutoScaleMode.None,
+                BackColor = System.Drawing.Color.Black,
+                ClientSize = new System.Drawing.Size(rect.Width, rect.Height),
+            };
+            _activeXHost = activeXHost;
+
+            var activeX = new RdpClientControl { Dock = System.Windows.Forms.DockStyle.Fill };
+            activeX.Connected += OnSessionConnected;
+            activeX.LogonComplete += OnSessionLogonComplete;
+            activeX.Disconnected += OnSessionDisconnected;
+            activeX.FatalError += OnSessionFatalError;
+            activeX.LogonError += OnSessionLogonError;
+            activeXHost.Controls.Add(activeX);
+
+            _activeX = activeX;
+            _activeXHandle = activeXHost.Handle;
+            _ = activeX.Handle;
+
+            // Size the popup (and with it the Ax control) while it is still hidden:
+            // mstscax negotiates the guest desktop against the size it has when
+            // Connect runs, so it must be final before the session starts.
+            MoveActiveX(_activeXHandle, rect);
+            activeX.Bounds = activeXHost.DisplayRectangle;
+            activeX.SetSurfaceSize(rect.Width, rect.Height);
+            activeXHost.Show(new HwndOwner(owner));
+
+            _surfaceRect = rect;
+            _hasSurfaceRect = true;
+            LogSurfaceRect(rect);
         }
     }
 
@@ -186,14 +430,16 @@ public sealed partial class ConnectorWindow : Window
         try
         {
             SetStatus(Text("RdpConnector.Connecting", "Connecting…"));
-            if (_activeXHost is not null)
-            {
-                _activeX.Bounds = _activeXHost.DisplayRectangle;
-            }
 
             await _activeX.ConnectAsync(_current, AcquireEndpointAsync, _closeCts.Token);
             SetStatus(Text("RdpConnector.Connected", "Connected"));
             UpdateToolbarState();
+
+            // The surface may have settled further while the endpoint was acquired:
+            // re-apply the final geometry, then push it through the live display API
+            // so the guest desktop is exactly the surface size.
+            PositionActiveX(force: true);
+            _activeX.UpdateRemoteDesktopSize();
         }
         catch (Exception ex)
         {
@@ -217,8 +463,31 @@ public sealed partial class ConnectorWindow : Window
     {
         TearDownActiveX();
         HideOverlay();
-        StartActiveX();
+        StartActiveX(ResolveSurfaceRect());
         await ConnectAsync();
+    }
+
+    /// <summary>
+    /// The surface rectangle to (re)start a session with. A window that is hidden or
+    /// minimized cannot be measured, so the last measured rectangle is reused, and a
+    /// sane default is used as a last resort; the next layout pass resizes the live
+    /// session through the display API.
+    /// </summary>
+    private RdpPixelRect ResolveSurfaceRect()
+    {
+        if (TryMeasureSurface(out var measured))
+        {
+            return measured;
+        }
+
+        if (_hasSurfaceRect &&
+            _surfaceRect.Width >= RdpSurfaceGeometry.MinimumSurfacePixels &&
+            _surfaceRect.Height >= RdpSurfaceGeometry.MinimumSurfacePixels)
+        {
+            return _surfaceRect;
+        }
+
+        return new RdpPixelRect(0, 0, 1280, 800);
     }
 
     // ----------------------------- Session events -----------------------------
@@ -230,7 +499,11 @@ public sealed partial class ConnectorWindow : Window
             : _current.PipeName);
         SetStatus(Text("RdpConnector.Connected", "Connected"));
         UpdateToolbarState();
-        Microsoft.UI.Dispatching.DispatcherQueue.GetForCurrentThread().TryEnqueue(() => PositionActiveX());
+        DispatcherQueue.GetForCurrentThread()?.TryEnqueue(() =>
+        {
+            PositionActiveX(force: true);
+            _activeX?.UpdateRemoteDesktopSize();
+        });
     }
 
     private void OnSessionLogonComplete(object? sender, EventArgs e)
@@ -479,11 +752,23 @@ public sealed partial class ConnectorWindow : Window
     private void OnClosed(object sender, WindowEventArgs args)
     {
         _closeCts.Cancel();
+        _resizeTimer?.Stop();
+        _resizeTimer = null;
+
+        if (_observedXamlRoot is not null)
+        {
+            _observedXamlRoot.Changed -= OnXamlRootChanged;
+            _observedXamlRoot = null;
+        }
+
         TearDownActiveX();
     }
 
     private void TearDownActiveX()
     {
+        _resizeTimer?.Stop();
+        _resizeTimer = null;
+
         var activeX = _activeX;
         _activeX = null;
         _activeXHandle = nint.Zero;

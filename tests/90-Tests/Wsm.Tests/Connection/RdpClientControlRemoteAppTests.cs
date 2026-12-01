@@ -82,6 +82,217 @@ public sealed class RdpClientControlRemoteAppTests
         }, new Size(1264, 717), owned: true);
     }
 
+    /// <summary>
+    /// A host that knows the exact physical surface size pins it on the control,
+    /// and the desktop size is then chosen from it for the named-pipe transport as
+    /// well. Leaving the pipe desktop to the hosted control's bounds is what made
+    /// the WinUI 3 connector bring up a session before WinForms had laid its popup
+    /// out: the guest desktop was smaller than the window and <c>SmartSizing</c>
+    /// stretched it into a blurry picture.
+    /// </summary>
+    [Fact]
+    public void Apply_settings_pins_the_surface_size_for_a_pipe_full_desktop()
+    {
+        WithHostedControl(control =>
+        {
+            control.SetSurfaceSize(1264, 727);
+
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+
+            Assert.Equal(1264, control.Client.DesktopWidth);
+            Assert.Equal(727, control.Client.DesktopHeight);
+        });
+    }
+
+    [Fact]
+    public void Apply_settings_pins_the_surface_size_for_a_tcp_full_desktop()
+    {
+        WithHostedControl(control =>
+        {
+            control.SetSurfaceSize(1264, 727);
+
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                ServerAddress = "192.0.2.10",
+                ServerPort = 3389,
+                RemoteApp = false,
+            });
+
+            // The TCP transport keeps its 1280 x 720 floor, so a slightly narrower
+            // surface is negotiated at the floor; the height already clears it.
+            Assert.Equal(1280, control.Client.DesktopWidth);
+            Assert.Equal(727, control.Client.DesktopHeight);
+        });
+    }
+
+    /// <summary>
+    /// A RemoteApp session has no guest desktop to size: the pinned surface size
+    /// must not leak into the RAIL bootstrap.
+    /// </summary>
+    [Fact]
+    public void Apply_settings_does_not_pin_a_remote_app_session()
+    {
+        WithHostedControl(control =>
+        {
+            var width = control.Client.DesktopWidth;
+            var height = control.Client.DesktopHeight;
+
+            control.SetSurfaceSize(1264, 727);
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = true,
+                RemoteAppProgram = RemoteAppProgram,
+            });
+
+            Assert.Equal(width, control.Client.DesktopWidth);
+            Assert.Equal(height, control.Client.DesktopHeight);
+        });
+    }
+
+    /// <summary>
+    /// The unmeasured guard: a 1 x 1 (or otherwise degenerate) surface must never
+    /// pin the desktop, because that is exactly the size the session would then be
+    /// stuck at.
+    /// </summary>
+    [Fact]
+    public void Set_surface_size_ignores_an_unmeasured_surface()
+    {
+        WithHostedControl(control =>
+        {
+            var width = control.Client.DesktopWidth;
+            var height = control.Client.DesktopHeight;
+
+            control.SetSurfaceSize(1, 1);
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+
+            Assert.Equal(width, control.Client.DesktopWidth);
+            Assert.Equal(height, control.Client.DesktopHeight);
+        });
+    }
+
+    [Fact]
+    public void Update_remote_desktop_size_pins_the_size_before_the_session_connects()
+    {
+        WithHostedControl(control =>
+        {
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+
+            control.SetSurfaceSize(1180, 680);
+            control.UpdateRemoteDesktopSize();
+
+            Assert.Equal(1180, control.Client.DesktopWidth);
+            Assert.Equal(680, control.Client.DesktopHeight);
+        });
+    }
+
+    /// <summary>
+    /// A connected session is resized through the documented live-display call, not
+    /// through <c>DesktopWidth</c>/<c>DesktopHeight</c> (which only apply before
+    /// <c>Connect</c>). This is what keeps the picture 1:1 after a window resize.
+    /// </summary>
+    [Fact]
+    public void Update_remote_desktop_size_uses_the_session_display_api_while_connected()
+    {
+        WithHostedControl(control =>
+        {
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+            var width = control.Client.DesktopWidth;
+            var height = control.Client.DesktopHeight;
+            var display = new RecordingSessionDisplay();
+
+            control.SetSurfaceSize(1300, 760);
+            control.UpdateRemoteDesktopSize(display, connected: true);
+
+            Assert.Equal([(1300, 760)], display.Requests);
+            Assert.Equal(width, control.Client.DesktopWidth);
+            Assert.Equal(height, control.Client.DesktopHeight);
+        });
+    }
+
+    [Fact]
+    public void Update_remote_desktop_size_is_not_repeated_for_the_same_size()
+    {
+        WithHostedControl(control =>
+        {
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+            var display = new RecordingSessionDisplay();
+
+            control.SetSurfaceSize(1300, 760);
+            control.UpdateRemoteDesktopSize(display, connected: true);
+            control.UpdateRemoteDesktopSize(display, connected: true);
+
+            Assert.Single(display.Requests);
+        });
+    }
+
+    /// <summary>
+    /// Container/framebuffer sessions can refuse a live display update. The
+    /// failure must stay contained: the control falls back to the connect-time
+    /// properties (and <c>SmartSizing</c>) instead of faulting the connector.
+    /// </summary>
+    [Fact]
+    public void Update_remote_desktop_size_falls_back_when_the_session_display_api_fails()
+    {
+        WithHostedControl(control =>
+        {
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = false,
+            });
+            var display = new RecordingSessionDisplay(fail: true);
+
+            control.SetSurfaceSize(1300, 760);
+            control.UpdateRemoteDesktopSize(display, connected: true);
+
+            Assert.Equal([(1300, 760)], display.Requests);
+            Assert.Equal(1300, control.Client.DesktopWidth);
+            Assert.Equal(760, control.Client.DesktopHeight);
+        });
+    }
+
+    [Fact]
+    public void Update_remote_desktop_size_does_not_renegotiate_a_remote_app_session()
+    {
+        WithHostedControl(control =>
+        {
+            control.ApplySettings(new RdpSessionRequest
+            {
+                PipeName = @"\\.\pipe\wsm-test",
+                RemoteApp = true,
+                RemoteAppProgram = RemoteAppProgram,
+            });
+            var display = new RecordingSessionDisplay();
+
+            control.SetSurfaceSize(1300, 760);
+            control.UpdateRemoteDesktopSize(display, connected: true);
+
+            Assert.Empty(display.Requests);
+        });
+    }
+
     [Fact]
     public void Apply_settings_uses_the_platform_credential_policy()
     {
@@ -379,6 +590,29 @@ public sealed class RdpClientControlRemoteAppTests
             if (string.Equals(_failOn, setting, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(setting);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Records the live display updates the control asks for, and can refuse one
+    /// the way a container/framebuffer session does.
+    /// </summary>
+    private sealed class RecordingSessionDisplay : IRdpSessionDisplay
+    {
+        private readonly bool _fail;
+
+        public RecordingSessionDisplay(bool fail = false) => _fail = fail;
+
+        public List<(int Width, int Height)> Requests { get; } = [];
+
+        public void UpdateDisplay(int widthPixels, int heightPixels)
+        {
+            Requests.Add((widthPixels, heightPixels));
+
+            if (_fail)
+            {
+                throw new InvalidOperationException("The session refused a live display update.");
             }
         }
     }

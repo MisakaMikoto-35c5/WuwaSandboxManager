@@ -1,6 +1,10 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Transport.NamedPipes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -114,6 +118,31 @@ public static class WsmServiceHost
         }
 
         builder.Services.AddGrpc();
+
+        // The SCM service pipe is created by SYSTEM. Kestrel's transport defaults
+        // to CurrentUserOnly=true, which would reject the interactive per-session
+        // tray proxy (a different account/elevation). The tray is the only client;
+        // grant authenticated interactive users read/write while System and
+        // Administrators keep full control.
+        builder.WebHost.UseNamedPipes(options =>
+        {
+            options.CurrentUserOnly = false;
+            var security = new PipeSecurity();
+            security.AddAccessRule(new PipeAccessRule(
+                new SecurityIdentifier(WellKnownSidType.LocalSystemSid, null),
+                PipeAccessRights.FullControl,
+                AccessControlType.Allow));
+            security.AddAccessRule(new PipeAccessRule(
+                new SecurityIdentifier(WellKnownSidType.BuiltinAdministratorsSid, null),
+                PipeAccessRights.FullControl,
+                AccessControlType.Allow));
+            security.AddAccessRule(new PipeAccessRule(
+                new SecurityIdentifier(WellKnownSidType.AuthenticatedUserSid, null),
+                PipeAccessRights.ReadWrite | PipeAccessRights.Synchronize,
+                AccessControlType.Allow));
+            options.PipeSecurity = security;
+        });
+
         builder.WebHost.ConfigureKestrel(options => options.ListenNamedPipe(
             PipeName,
             lo => lo.Protocols = HttpProtocols.Http2));

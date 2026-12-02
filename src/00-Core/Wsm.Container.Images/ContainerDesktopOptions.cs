@@ -1,4 +1,4 @@
-namespace Wsm.Engine.WindowsContainer;
+namespace Wsm.Container.Images;
 
 /// <summary>
 /// Opt-in <b>desktop session</b> for a process-isolated container, plus the

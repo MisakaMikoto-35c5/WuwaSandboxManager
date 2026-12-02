@@ -32,6 +32,8 @@ internal sealed class WsmServiceClient : IWsmServiceClient
     private static readonly TimeSpan StartDesktopDeadline = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan DesktopStatusDeadline = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan StopDesktopDeadline = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan CheckpointDeadline = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan DeleteDataDeadline = TimeSpan.FromSeconds(60);
 
     private readonly NamedPipeWsmServiceChannelFactory _channelFactory;
     private readonly IStandaloneAgentStarter _starter;
@@ -58,6 +60,18 @@ internal sealed class WsmServiceClient : IWsmServiceClient
     {
         var reply = await InvokeAsync(
             (client, deadline, token) => client.EnumerateAsync(new Empty(), deadline: deadline, cancellationToken: token),
+            ct,
+            EnumerateDeadline).ConfigureAwait(false);
+
+        return reply.ToSandboxInstanceIds().Select(id => id.Value).ToArray();
+    }
+
+    public async Task<IReadOnlyList<Guid>> EnumerateByEngineAsync(
+        SandboxEngineKind engine, CancellationToken ct = default)
+    {
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.EnumerateByEngineAsync(
+                new SandboxEngineRequest { Engine = (int)engine }, deadline: deadline, cancellationToken: token),
             ct,
             EnumerateDeadline).ConfigureAwait(false);
 
@@ -157,6 +171,62 @@ internal sealed class WsmServiceClient : IWsmServiceClient
         return reply.ToIpAddresses();
     }
 
+    public async Task<SandboxCheckpoint> SaveCheckpointAsync(
+        Guid id, string name, SandboxCheckpointType type, CancellationToken ct = default)
+    {
+        var request = new CheckpointRequest
+        {
+            SandboxId = id.ToProto(),
+            Name = name,
+            Type = (int)type,
+        };
+
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.SaveCheckpointAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            CheckpointDeadline).ConfigureAwait(false);
+
+        return reply.ToSandboxCheckpoint();
+    }
+
+    public async Task<IReadOnlyList<SandboxCheckpoint>> ListCheckpointsAsync(
+        Guid id, CancellationToken ct = default)
+    {
+        var request = new SandboxIdRequest { SandboxId = id.ToProto() };
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.ListCheckpointsAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            CheckpointDeadline).ConfigureAwait(false);
+
+        return reply.Checkpoints.Select(checkpoint => checkpoint.ToSandboxCheckpoint()).ToArray();
+    }
+
+    public async Task<Guid> RestoreCheckpointAsync(
+        Guid id, Guid checkpointId, CancellationToken ct = default)
+    {
+        var request = new RestoreCheckpointRequest
+        {
+            SandboxId = id.ToProto(),
+            CheckpointId = checkpointId.ToString("D"),
+        };
+
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.RestoreCheckpointAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            CheckpointDeadline).ConfigureAwait(false);
+
+        return reply.VmId.ToVmId();
+    }
+
+    public async Task DeleteDataAsync(Guid id, CancellationToken ct = default)
+    {
+        var request = new SandboxIdRequest { SandboxId = id.ToProto() };
+        await InvokeAsync(
+            (client, deadline, token) => client.DeleteDataAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            DeleteDataDeadline).ConfigureAwait(false);
+    }
+
     public async Task<Wsm.Service.Contracts.ContainerDesktopStatus> StartDesktopAsync(
         Guid id, string? provider = null, ContainerDesktopKind? kind = null, bool present = false, CancellationToken ct = default)
     {
@@ -196,6 +266,63 @@ internal sealed class WsmServiceClient : IWsmServiceClient
             DesktopStatusDeadline).ConfigureAwait(false);
 
         return reply.ToContainerDesktopStatus();
+    }
+
+    public async Task<IReadOnlyList<string>> ListDesktopProvidersAsync(CancellationToken ct = default)
+    {
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.ListDesktopProvidersAsync(
+                new Empty(), deadline: deadline, cancellationToken: token),
+            ct,
+            DesktopStatusDeadline).ConfigureAwait(false);
+
+        return reply.ProviderIds.ToArray();
+    }
+
+    public async Task<Wsm.Service.Contracts.ContainerDesktopStatus> AttachDesktopAsync(
+        string computeSystemId, string containerRoot, CancellationToken ct = default)
+    {
+        var request = new AttachDesktopRequest
+        {
+            ComputeSystemId = computeSystemId,
+            ContainerRoot = containerRoot,
+        };
+
+        var reply = await InvokeAsync(
+            (client, deadline, token) => client.AttachDesktopAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            StartDesktopDeadline).ConfigureAwait(false);
+
+        return reply.ToContainerDesktopStatus();
+    }
+
+    public async Task StopAttachedDesktopAsync(
+        string computeSystemId, string containerRoot, CancellationToken ct = default)
+    {
+        var request = new AttachDesktopRequest
+        {
+            ComputeSystemId = computeSystemId,
+            ContainerRoot = containerRoot,
+        };
+
+        await InvokeAsync(
+            (client, deadline, token) => client.StopAttachedDesktopAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            StopDesktopDeadline).ConfigureAwait(false);
+    }
+
+    public async Task SendDesktopInputAsync(Guid id, string command, CancellationToken ct = default)
+    {
+        var request = new DesktopInputRequest
+        {
+            SandboxId = id.ToProto(),
+            Command = command,
+        };
+
+        await InvokeAsync(
+            (client, deadline, token) => client.SendDesktopInputAsync(request, deadline: deadline, cancellationToken: token),
+            ct,
+            DesktopStatusDeadline).ConfigureAwait(false);
     }
 
     public async Task<bool> IsAvailableAsync(CancellationToken ct = default)

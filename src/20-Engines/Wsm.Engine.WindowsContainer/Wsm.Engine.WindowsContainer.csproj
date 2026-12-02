@@ -8,6 +8,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\00-Core\Wsm.Container.Images\Wsm.Container.Images.csproj" />
     <ProjectReference Include="..\..\00-Core\Wsm.Domain\Wsm.Domain.csproj" />
     <ProjectReference Include="..\..\00-Core\Wsm.Engines.Abstractions\Wsm.Engines.Abstractions.csproj" />
     <ProjectReference Include="..\..\10-Hcs\Wsm.Hcs.Interop\Wsm.Hcs.Interop.csproj" />

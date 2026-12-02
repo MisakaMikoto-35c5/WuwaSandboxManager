@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Reflection;
 using Microsoft.UI.Dispatching;
 using Wsm.Domain.ValueObjects;
+using Wsm.Container.Images;
 using Wsm.Engine.WindowsContainer;
 using Wsm.Engines.Abstractions;
 using Wsm.Hcs.Storage;

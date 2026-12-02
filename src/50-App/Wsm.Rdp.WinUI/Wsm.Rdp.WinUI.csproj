@@ -46,9 +46,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\00-Core\Wsm.Application\Wsm.Application.csproj" />
     <ProjectReference Include="..\..\00-Core\Wsm.Application.EngineSelection\Wsm.Application.EngineSelection.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.Hcs\Wsm.Engine.Hcs.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsSandbox\Wsm.Engine.WindowsSandbox.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsContainer\Wsm.Engine.WindowsContainer.csproj" />
+    <ProjectReference Include="..\..\30-Connections\Wsm.Service.Client\Wsm.Service.Client.csproj" />
     <ProjectReference Include="..\..\30-Connections\Wsm.Connection.RdpHost\Wsm.Connection.RdpHost.csproj" />
     <ProjectReference Include="..\..\30-Connections\Wsm.Connection.RdpHost.Ax\Wsm.Connection.RdpHost.Ax.csproj" />
     <ProjectReference Include="..\..\30-Connections\Wsm.Connection.RdpBase\Wsm.Connection.RdpBase.csproj" />

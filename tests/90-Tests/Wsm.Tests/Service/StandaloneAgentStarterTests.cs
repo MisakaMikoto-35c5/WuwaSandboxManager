@@ -42,7 +42,9 @@ public sealed class StandaloneAgentStarterTests
         Assert.True(result);
         var startInfo = Assert.Single(spawned);
         Assert.Equal("fake-host.exe", startInfo.FileName);
-        Assert.Contains("--console", startInfo.ArgumentList);
+        Assert.Contains("--user", startInfo.ArgumentList);
+        Assert.DoesNotContain("--console", startInfo.ArgumentList);
+        Assert.DoesNotContain("--proxy-only", startInfo.ArgumentList);
         Assert.Contains("--data", startInfo.ArgumentList);
         Assert.Contains(@"C:\data", startInfo.ArgumentList);
         // ShellExecute (no handle inheritance) + hidden window: see the
@@ -101,6 +103,47 @@ public sealed class StandaloneAgentStarterTests
     }
 
     [Fact]
+    public async Task EnsureRunning_starts_a_proxy_only_tray_when_the_service_is_installed()
+    {
+        var starter = CreateStarter(elevated: true, serviceInstalled: true);
+        var spawned = new List<ProcessStartInfo>();
+        var booted = false;
+        starter.ProcessStarter = startInfo =>
+        {
+            spawned.Add(startInfo);
+            booted = true;
+            return Process.GetCurrentProcess();
+        };
+
+        var result = await starter.EnsureRunningAsync(_ => Task.FromResult(booted), null);
+
+        Assert.True(result);
+        var startInfo = Assert.Single(spawned);
+        Assert.Contains("--user", startInfo.ArgumentList);
+        Assert.Contains("--proxy-only", startInfo.ArgumentList);
+        Assert.DoesNotContain("--console", startInfo.ArgumentList);
+    }
+
+    [Fact]
+    public async Task EnsureRunning_spawns_a_proxy_tray_without_creating_a_competing_owner()
+    {
+        var starter = CreateStarter(elevated: true, serviceInstalled: true);
+        var startedService = false;
+        var spawnCount = 0;
+        starter.ServiceStarter = () => { startedService = true; return true; };
+        starter.ProcessStarter = _ =>
+        {
+            spawnCount++;
+            return Process.GetCurrentProcess();
+        };
+
+        _ = await starter.EnsureRunningAsync(_ => Task.FromResult(false), null);
+
+        Assert.True(startedService);
+        Assert.Equal(1, spawnCount);
+    }
+
+    [Fact]
     public async Task EnsureRunning_returns_false_when_the_spawned_agent_exits_during_boot()
     {
         var starter = CreateStarter(elevated: true);
@@ -123,10 +166,12 @@ public sealed class StandaloneAgentStarterTests
         Assert.False(result);
     }
 
-    private static StandaloneAgentStarter CreateStarter(bool elevated)
+    private static StandaloneAgentStarter CreateStarter(bool elevated, bool serviceInstalled = false)
         => new(new FakeElevationService(elevated), NullLogger<StandaloneAgentStarter>.Instance)
         {
             ExeLocator = () => "fake-host.exe",
+            ServiceInstalledProbe = () => serviceInstalled,
+            ServiceStarter = () => true,
             BootTimeout = TimeSpan.FromSeconds(2),
             PollInterval = TimeSpan.FromMilliseconds(20),
         };

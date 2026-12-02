@@ -48,3 +48,84 @@ Filename: "{app}\bin\ui\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Fl
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\bin"
+
+[Code]
+const
+  AgentServiceName = 'WsmAgent';
+
+function InitializeSetup(): Boolean;
+begin
+  Result := IsAdmin;
+  if not Result then
+    MsgBox('Windows Sandbox Manager must be installed with administrator privileges.',
+      mbError, MB_OK);
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  Result := IsAdmin;
+  if not Result then
+    MsgBox('Windows Sandbox Manager must be uninstalled with administrator privileges.',
+      mbError, MB_OK);
+end;
+
+{ Stop an agent left by a previous version. The new CLI waits for the service
+  to stop; the sc.exe fallback covers upgrades from versions that predate the
+  tray/service work. }
+procedure StopExistingAgent();
+var
+  ResultCode: Integer;
+begin
+  if FileExists(ExpandConstant('{app}\bin\wsm.exe')) then
+    Exec(ExpandConstant('{app}\bin\wsm.exe'), 'service stop',
+      ExpandConstant('{app}\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode)
+  else
+    Exec('sc.exe', 'stop WsmAgent', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ResultCode: Integer;
+begin
+  StopExistingAgent();
+  { Give the old service/tray a moment to release the executable before the
+    file copy; the post-install --force pass can then recreate the service. }
+  Exec('cmd.exe', '/c ping -n 4 127.0.0.1 >nul', '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  Result := '';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if (not Exec(ExpandConstant('{app}\bin\wsm.exe'), 'service install --force',
+        ExpandConstant('{app}\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode))
+       or (ResultCode <> 0) then
+      RaiseException('Failed to install the WsmAgent service. Run ' +
+        '{app}\bin\wsm.exe service install --force from an elevated prompt for details.');
+
+    if (not Exec(ExpandConstant('{app}\bin\wsm.exe'), 'service start',
+        ExpandConstant('{app}\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode))
+       or (ResultCode <> 0) then
+      RaiseException('The WsmAgent service was installed but could not be started. ' +
+        'Run sc.exe start WsmAgent from an elevated prompt.');
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  ResultCode: Integer;
+begin
+  if CurUninstallStep = usUninstall then
+  begin
+    Exec(ExpandConstant('{app}\bin\wsm.exe'), 'service stop',
+      ExpandConstant('{app}\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec(ExpandConstant('{app}\bin\wsm.exe'), 'service uninstall',
+      ExpandConstant('{app}\bin'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('taskkill.exe', '/F /IM Wsm.Service.Host.exe', '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  end;
+end;

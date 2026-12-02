@@ -46,15 +46,15 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
         _owner = owner;
         _l = localizer;
 
-        NetworkingOptions = Enum.GetValues<NetworkingMode>()
-            .Select(mode => new EnumOption<NetworkingMode>(mode, LocalizeNetworking(mode)))
-            .ToArray();
-        VgpuOptions = Enum.GetValues<VirtualGpuMode>()
-            .Select(mode => new EnumOption<VirtualGpuMode>(mode, LocalizeVgpu(mode)))
-            .ToArray();
-        TransportOptions = new[] { RdpTransportKind.NamedPipe, RdpTransportKind.Tcp }
-            .Select(kind => new EnumOption<RdpTransportKind>(kind, LocalizeTransport(kind)))
-            .ToArray();
+        NetworkingOptions = new ObservableCollection<EnumOption<NetworkingMode>>(
+            Enum.GetValues<NetworkingMode>()
+                .Select(mode => new EnumOption<NetworkingMode>(mode, LocalizeNetworking(mode))));
+        VgpuOptions = new ObservableCollection<EnumOption<VirtualGpuMode>>(
+            Enum.GetValues<VirtualGpuMode>()
+                .Select(mode => new EnumOption<VirtualGpuMode>(mode, LocalizeVgpu(mode))));
+        TransportOptions = new ObservableCollection<EnumOption<RdpTransportKind>>(
+            new[] { RdpTransportKind.NamedPipe, RdpTransportKind.Tcp }
+                .Select(kind => new EnumOption<RdpTransportKind>(kind, LocalizeTransport(kind))));
         RefreshQuickLaunchPrograms();
 
         Apply(dto);
@@ -69,18 +69,18 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
 
     public ObservableCollection<SandboxCheckpoint> Checkpoints { get; } = [];
 
-    public IReadOnlyList<EnumOption<NetworkingMode>> NetworkingOptions { get; }
+    public ObservableCollection<EnumOption<NetworkingMode>> NetworkingOptions { get; }
 
-    public IReadOnlyList<EnumOption<VirtualGpuMode>> VgpuOptions { get; }
+    public ObservableCollection<EnumOption<VirtualGpuMode>> VgpuOptions { get; }
 
     /// <summary>The selectable RDP transports (the pipe is the default; TCP is opt-in).</summary>
-    public IReadOnlyList<EnumOption<RdpTransportKind>> TransportOptions { get; }
+    public ObservableCollection<EnumOption<RdpTransportKind>> TransportOptions { get; }
 
     /// <summary>
     /// Programs offered as one-click RAIL launches: the built-in defaults, the
     /// global launch list and this sandbox's own applications.
     /// </summary>
-    public IReadOnlyList<QuickLaunchProgram> QuickLaunchPrograms { get; private set; } = [];
+    public ObservableCollection<QuickLaunchProgram> QuickLaunchPrograms { get; private set; } = [];
 
     [ObservableProperty] private Guid _id;
 
@@ -536,7 +536,7 @@ public sealed partial class SandboxInstanceViewModel : ObservableObject
 
     internal void RefreshQuickLaunchPrograms()
     {
-        QuickLaunchPrograms = BuildQuickLaunchPrograms();
+        QuickLaunchPrograms = new ObservableCollection<QuickLaunchProgram>(BuildQuickLaunchPrograms());
         OnPropertyChanged(nameof(QuickLaunchPrograms));
     }
 

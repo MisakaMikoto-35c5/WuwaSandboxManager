@@ -1,21 +1,24 @@
 namespace Wsm.Service.Client;
 
 /// <summary>
-/// Locates <c>Wsm.Service.Host.exe</c>: next to the running client executable
-/// first, then under a <c>40-Host/Wsm.Service.Host</c> project tree found while
-/// walking up towards the repository root (development-tree layout).
+/// Locates <c>Wsm.Service.Host.exe</c>: the installed layout first
+/// (<c>bin\agent\</c>), then next to the running client executable, then a
+/// <c>40-Host/Wsm.Service.Host</c> development tree found while walking up
+/// towards the repository root.
 /// </summary>
 public static class ServiceHostExeLocator
 {
-    /// <summary>Returns the full path to the service host executable, or <c>null</c>.</summary>
+    private const string ExeName = "Wsm.Service.Host.exe";
+
+    /// <summary>Returns the full path to the service/tray executable, or <c>null</c>.</summary>
     public static string? Find()
     {
-        const string exeName = "Wsm.Service.Host.exe";
-
-        var direct = Path.Combine(AppContext.BaseDirectory, exeName);
-        if (File.Exists(direct))
+        foreach (var candidate in EnumerateCandidates(AppContext.BaseDirectory))
         {
-            return direct;
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
         }
 
         for (var current = new DirectoryInfo(AppContext.BaseDirectory); current is not null; current = current.Parent)
@@ -33,7 +36,7 @@ public static class ServiceHostExeLocator
                 }
 
                 var match = Directory
-                    .EnumerateFiles(binDirectory, exeName, SearchOption.AllDirectories)
+                    .EnumerateFiles(binDirectory, ExeName, SearchOption.AllDirectories)
                     .OrderByDescending(File.GetLastWriteTimeUtc)
                     .FirstOrDefault();
 
@@ -45,5 +48,14 @@ public static class ServiceHostExeLocator
         }
 
         return null;
+    }
+
+    /// <summary>The installed/relative candidates for a base directory (testable).</summary>
+    internal static IEnumerable<string> EnumerateCandidates(string baseDirectory)
+    {
+        yield return Path.Combine(baseDirectory, "agent", ExeName);
+        yield return Path.Combine(baseDirectory, ExeName);
+        yield return Path.GetFullPath(Path.Combine(baseDirectory, "..", "agent", ExeName));
+        yield return Path.GetFullPath(Path.Combine(baseDirectory, "..", ExeName));
     }
 }

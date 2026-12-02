@@ -6,7 +6,9 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Wsm.Application;
 using Wsm.Connection.ContainerDesktop;
+using Wsm.Container.Images;
 using Wsm.Engine.Hcs;
+using Wsm.Hcs.Layout;
 using Wsm.Engine.WindowsContainer;
 using Wsm.Engine.WindowsSandbox;
 using Wsm.Localization;
@@ -27,7 +29,7 @@ namespace Wsm.Service.Host.Internal;
 public static class WsmServiceHost
 {
     /// <summary>The named pipe the agent listens on (<c>\\.\pipe\wsm-agent</c>).</summary>
-    public const string PipeName = "wsm-agent";
+    public const string PipeName = Wsm.Service.Contracts.WsmAgentPipes.Service;
 
     /// <summary>The command-line switch that overrides the config &amp; data folder.</summary>
     public const string DataFolderOption = "--data";
@@ -104,6 +106,11 @@ public static class WsmServiceHost
         {
             builder.Services.Configure<SandboxPersistenceOptions>(
                 options => options.ConfigDataFolder = configDataFolder);
+
+            // The agent owns the HCS engine now, so its VM/scratch storage has to
+            // follow --data too (otherwise HCS would use the LocalSystem profile).
+            builder.Services.Configure<HcsHostLayoutOptions>(
+                options => options.SandboxDataFolder = configDataFolder);
         }
 
         builder.Services.AddGrpc();
@@ -127,7 +134,7 @@ public static class WsmServiceHost
         return app;
     }
 
-    /// <summary>Runs the agent in the foreground (console / development mode).</summary>
+    /// <summary>Runs the owner host in the foreground (console / development mode).</summary>
     public static async Task RunConsoleAsync(string[] args, DataFolderArgument dataFolder = default)
     {
         var app = await BuildAsync(args, dataFolder);
@@ -137,6 +144,10 @@ public static class WsmServiceHost
             .CreateLogger("Wsm.Service.Host")
             .LogInformation(@"Wsm agent listening on \\.\pipe\{PipeName} (console mode).", PipeName);
 
+        // A foreground owner still needs the per-session proxy: the control plane
+        // only connects to wsm-agent-user-<session>, never to the engine pipe.
+        await using var proxy = new UserMode.ServicePipeProxy();
+        proxy.Start();
         await app.RunAsync();
     }
 

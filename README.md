@@ -27,9 +27,9 @@ HCS 直连可提供：多实例、CPU 核数、自定义用户数据位置、自
 | | **HCS（默认）** | **Windows Sandbox（gRPC）** | **Windows Container（进程隔离）** |
 | --- | --- | --- | --- |
 | `SandboxEngineKind` | `HcsSandbox = 0` | `WindowsSandbox = 1` | `WindowsContainer = 2` |
-| 入口 | `computecore.dll`（operation-based） | `WindowsSandboxServer` gRPC over named pipe | HCS `Container` 计算系统（进程隔离，`Container` JSON） |
+| 入口 | `computecore.dll`（Service/owner 托盘内，operation-based） | `WindowsSandboxServer` gRPC over named pipe（Service/owner 托盘内） | HCS `Container` 计算系统（进程隔离，Service/owner 托盘内） |
 | `IsAvailable` | 提权时 `true` | 恒 `true` | 提权时 `true` |
-| 提权 | **需要管理员 / Hyper-V 管理员** | 不需要 | 需要 |
+| 提权 | **需要管理员 / Hyper-V 管理员**（Service/owner 托盘） | 不需要（也在 agent 内） | 需要（Service/owner 托盘） |
 | 多实例 | ✅ 无许可门槛 | ⚠️ 受许可策略限制（`CO_E_APPSINGLEUSE`） | ✅ 无许可门槛 |
 | CPU 核数 | ✅ `Processor.Count` | ✖ | ✅ `Processor.Count` |
 | 自定义用户数据位置 | ✅ `Scsi.Attachments[].Path` | ✖（仅大小） | ✅ 每实例 scratch 目录 |
@@ -50,11 +50,26 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
 
 ---
 
+## 控制面 / 代理面 / 引擎面
+
+VM 托管与真实引擎**不在 GUI/CLI 进程内**。三个层面如下：
+
+| 层面 | 进程 | 职责 |
+| --- | --- | --- |
+| 控制面 | `Wsm.Ui.WinUI.exe`、`wsm.exe`、`Wsm.Rdp.WinUI.exe` | 定义管理、界面/会话呈现；只发指令，不注册/加载任何真实引擎 |
+| 代理面 | `Wsm.Service.Host.exe --user [--proxy-only]` | 每交互会话一个托盘；监听 `\\.\pipe\wsm-agent-user-<session>`，转发到 `\\.\pipe\wsm-agent` |
+| 引擎面 | `WsmAgent` 服务（LocalSystem）或用户模式 owner 托盘 | 真实 HCS / Windows Sandbox / Windows Container 引擎；持有 VM 生命周期 |
+
+- 控制面客户端**只连接托盘代理管道**，不直连 `wsm-agent`；托盘把指令转发给 Service（有 Service 时）或自身 owner host（无 Service 时）。
+- 关闭 GUI/CLI 不会停止 VM：VM 由 Service 或 owner 托盘持有；重新打开 GUI/CLI 时通过代理重新枚举/连接。
+- 托盘和 Service 是**同一个二进制** `bin\agent\Wsm.Service.Host.exe`。没有安装 Service 时，以管理员运行 `Wsm.Service.Host.exe --user` 即成为 owner + 托盘（可自动 UAC 提升）；安装 Service 后，Service 在每个登录/解锁会话自动启动 `--user --proxy-only` 托盘。
+- 安装包必须以管理员身份运行，并自动安装/启动 `WsmAgent` 服务；卸载停止服务和托盘，保留 `WsmContainers` 与 `ui-settings.json`。
+
 ## 架构（.NET DI · 一模块一程序集）
 
 仓库是**显式组合的模块化单体**：每个程序集通过一个 `AddXxx(this IServiceCollection)` 扩展暴露注册，
 程序集之间只引用公共契约（实现 `internal`）；**没有 ABP / Autofac / 约定扫描**，所有注册都直接落在
-`IServiceCollection` 上，可用于 Native AOT 与裁剪。`.slnx` 仍是按职责分层的解决方案文件。共 **41 个程序集**
+`IServiceCollection` 上，可用于 Native AOT 与裁剪。`.slnx` 仍是按职责分层的解决方案文件。共 **42 个程序集**
 （含 Native AOT CLI `Wsm.Cli`、共享命令层 `Wsm.Cli.Core` 与会话伴随进程 `Wsm.Cli.Session`）。
 命名空间根 **== 程序集名**（`Wsm.*`）；旧的 `WindowsSandboxManager.*` 命名空间已全部消除。
 
@@ -74,6 +89,7 @@ build 一致（Windows Server 2022/2025 镜像例外），故通常需先 `wsm i
 │ 应用层 Application  /src/00-Core/                                       │
 │   Wsm.Application (AddSandboxApplication → ISandboxManager)            │
 │   Wsm.Application.EngineSelection (AddEngineSelection → 默认 HCS)       │
+│   Wsm.Container.Images (镜像目录/兼容策略；控制面可用，不托管 VM)        │
 └──────────────┬──────────────────────────────────────────────────────────┘
                │ ISandboxEngine / ISandboxEngineRegistry
 ┌──────────────▼──────────────────────────────────────────────────────────┐
@@ -195,20 +211,24 @@ dotnet run --project src/50-App/Wsm.Ui.WinUI
 `wsm` 是 **Native AOT** 可发布的 CLI；WinUI3 管理界面与 RDP 连接器也按 Windows App SDK 的
 实验性 **Native AOT** 支持发布（连接器内部的 `mstscax` ActiveX/COM 已在 Windows 11 上做过启动验证）。
 WPF/WinForms 会话宿主本身不支持 AOT，因此由 `wsm-session.exe` 承担；AOT 版 `wsm`
-在需要时自动启动它。把发布输出放在同一目录即可：
+在需要时自动启动它。`Wsm.Service.Host` 承载 ASP.NET Core 与 WinForms 托盘，保持
+**JIT/self-contained**（不参与 Native AOT）。把发布输出放在同一目录即可：
 
 ```powershell
 dotnet publish src/50-App/Wsm.Cli -c Release -r win-x64 --self-contained true -o publish/wsm
 dotnet publish src/50-App/Wsm.Cli.Session -c Release -r win-x64 --self-contained true -o publish/wsm-session
 dotnet publish src/50-App/Wsm.Ui.WinUI -c Release -r win-x64 --self-contained true -o publish/ui
 dotnet publish src/50-App/Wsm.Rdp.WinUI -c Release -r win-x64 --self-contained true -o publish/connector
+dotnet publish src/40-Host/Wsm.Service.Host -c Release -r win-x64 --self-contained true -o publish/agent
 
-# 分发时复制到一起（wsm.exe 会先找同目录的 wsm-session.exe）
+# 分发时复制到一起（wsm.exe 会先找同目录的 wsm-session.exe 与 agent\）
 Copy-Item publish/wsm/wsm.exe publish/wsm-session/
+Copy-Item publish/agent publish/agent-bin/ -Recurse
 ```
 
 安装包使用 [Inno Setup 6](https://jrsoftware.org/isinfo.php) 打包；CI 会生成
-`wsm-setup-x64.exe`，其中包含管理 GUI、RDP 连接器、AOT CLI 与会话伴随进程：
+`wsm-setup-x64.exe`，其中包含管理 GUI、RDP 连接器、AOT CLI、会话伴随进程以及
+`bin\agent\Wsm.Service.Host.exe`（Service + 用户模式托盘）：
 
 ```powershell
 # 先按 CI 的目录结构生成 artifacts/stage，再执行：
@@ -219,9 +239,50 @@ ISCC.exe installer\wsm.iss
 > `Wsm.Ui.WinUI.exe`；安装包会在开始菜单创建「Windows Sandbox Manager」快捷方式指向它。
 > RDP 连接器是独立进程 `Wsm.Rdp.WinUI.exe`，会由 GUI/会话宿主自动启动。
 
+安装包会以管理员权限安装并启动 `WsmAgent` 服务。手工验证/开发时可使用：
+
+```powershell
+wsm service status                 # 托盘代理 + 服务状态
+wsm service install --force        # 安装/重建服务（管理员；自动读取 ui-settings.json 数据目录）
+wsm service start
+wsm service stop
+wsm service uninstall              # 停止托盘/服务并删除服务（管理员）
+```
+
+服务不可用时，可把同一个 `agent\Wsm.Service.Host.exe` 直接以管理员运行：
+
+```powershell
+Wsm.Service.Host.exe --user        # 无服务：成为 owner + 托盘（自动 UAC 提升）
+Wsm.Service.Host.exe --user --proxy-only  # 仅托盘代理，不加载引擎
+Wsm.Service.Host.exe --console     # 前台 owner，开发/诊断
+```
+
+#### WinUI 3 管理界面的 AOT 约束
+
+WinUI 3 的 Native AOT 支持是实验性的，管理界面必须遵守以下约束（否则会得到
+`WMC1510`/`IL2072` 等告警，或在 AOT 运行时崩溃）：
+
+- **只用编译绑定**：XAML 一律使用 `{x:Bind}`（并设置 `Mode=OneWay`/`TwoWay`），
+  不使用依赖反射的 `{Binding}`；后者在 AOT 下无法保证属性未被裁剪。
+- **`ItemsSource` 用 `ObservableCollection<T>`**：`IReadOnlyList<T>`（数组）等集合
+  在 Native AOT 下缺少 CsWinRT 生成的集合投影，启动时会以
+  `0xC000027B`（`CLASS_E_CLASSNOTAVAILABLE`）崩溃。因此 `MainViewModel` 与
+  `SandboxInstanceViewModel` 中作为列表数据源的属性都暴露为
+  `ObservableCollection<T>`。
+- **COM 用源生成互操作**：创建桌面快捷方式的 `ShellLink` 使用
+  `[GeneratedComInterface]` + `CoCreateInstance`，不再使用 `[ComImport]` 或
+  `Activator.CreateInstance(Type.GetTypeFromCLSID(...))`（Native AOT 不支持内置 COM 互操作）。
+- **旧配置文件兼容**：`ui-settings.json` 缺少后加的 `QuickLaunchApps` 等属性时，
+  读取阶段会归一化为空集合，避免启动时枚举 `null` 崩溃。
+
+发布后用 `dotnet publish ... -p:TrimmerSingleWarn=false` 可展开第三方裁剪告警；
+`Google.Protobuf 3.25` 的 `JsonFormatter` 会报一条枚举反射告警，管理界面走生成的
+gRPC 二进制编解码、不会调用该路径。
+
 GitHub CI（[`.github/workflows/ci.yml`](.github/workflows/ci.yml)）在 `windows-latest` 上构建
 并发布 AOT 应用与安装包；artifact `wsm-win-x64-aot`（CLI + session）、`wsm-win-x64-portable`
-（完整可运行目录，GUI 在 `ui\Wsm.Ui.WinUI.exe`）和 `wsm-installer` 均保留 **3 天**。CI 不运行单元测试（测试需要 WinUI/Windows
+（完整可运行目录，GUI 在 `ui\Wsm.Ui.WinUI.exe`，Service/托盘在 `agent\Wsm.Service.Host.exe`）
+和 `wsm-installer` 均保留 **3 天**。CI 不运行单元测试（测试需要 WinUI/Windows
 App SDK 交互式环境，由开发者本地执行）。
 
 ---
@@ -244,6 +305,9 @@ wsm checkpoint save <id> <name> [--template]  保存 HCS 检查点
 wsm checkpoint list <id>                      列出检查点
 wsm checkpoint restore <id> <checkpointId>    恢复检查点
 wsm multi [--enable|--disable] 查看/切换多实例许可策略（gRPC 引擎用）
+wsm service status|install|uninstall|start|stop|restart|run
+                               管理 WsmAgent 服务/托盘（install/uninstall 需管理员；
+                               install --force 重建，--data 指定数据目录）
 wsm image import <ref> [path] 导入容器镜像的基础层，供「进程隔离」引擎使用
                               （path 可选；缺省落到 %LOCALAPPDATA%\WindowsSandboxManager\images\<slug>，
                               与 GUI 下载共用同一位置；默认 ref 为 mcr.microsoft.com/windows/servercore:ltsc2022）
@@ -269,7 +333,9 @@ create 选项：
 > **AOT 与 GUI 命令**：AOT 版 `wsm connect` / `multiconnect` / `desktop-view` 会自动启动同目录的
 > `wsm-session.exe`（WPF / mstscax / WinForms 不能 Native AOT）；`wsm-session` 可以在开发时单独构建。
 > 其余命令（`env`、`list`、`create`、`start`、`host`、`stop`、`ip`、`exec`、`share`、`checkpoint`、
-> `image`、`multi`、`service`、`elevate`）在 AOT 进程内运行。
+> `image`、`multi`、`service`、`elevate`）在 AOT 进程内运行。VM 引擎不在 CLI/GUI 进程内：
+> `start`/`stop`/`exec`/`checkpoint`/`desktop` 等通过每会话托盘代理（`\\.\pipe\wsm-agent-user-<session>`）
+> 转发到 Service 或 owner 托盘；`--local` 仅为兼容保留并会被忽略。
 
 > 旧 CLI 的 `wsm hcs` / `wsm layers` 诊断命令依赖已在 P8b 删除的旧
 > `Infrastructure/Hcs`，**未迁移**；层/存储布局现由 `Wsm.Hcs.Layout`、`Wsm.Hcs.Storage` 模块承担，

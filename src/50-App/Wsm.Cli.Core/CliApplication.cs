@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Localization;
 using Wsm.Domain;
@@ -7,6 +8,7 @@ using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Application;
 using Wsm.Connection.ContainerDesktop;
+using Wsm.Container.Images;
 using Wsm.Engines.Abstractions;
 using Wsm.Host.Elevation;
 using Wsm.Hcs.Storage;
@@ -15,6 +17,7 @@ using Wsm.Host.Policy;
 using Wsm.Localization;
 using Wsm.Persistence;
 using Wsm.Service.Client;
+using Wsm.Service.Contracts;
 using Wsm.Service.Contracts.Internal;
 
 namespace Wsm.Cli;
@@ -46,12 +49,6 @@ public sealed class CliApplication
     private readonly IHcsHostLayout? _hcsLayout;
 
     /// <summary>
-    /// Container desktop channel (frames + input for a process-isolated
-    /// container). Optional so a host without the connection layer still runs.
-    /// </summary>
-    private readonly IContainerDesktopHost? _containerDesktop;
-
-    /// <summary>
     /// The client-side RDP entry point. <c>connect</c> presents the session in
     /// this process, even when the live VM is owned by the agent service: only
     /// the connection parameters are sourced from the service (see
@@ -79,14 +76,13 @@ public sealed class CliApplication
         _localizer = provider.GetRequiredService<IStringLocalizer<WindowsSandboxManagerResource>>();
         _sessionLauncher = provider.GetService<ISessionLauncher>();
 
-        // The agent client is optional at runtime: when the WsmAgent service is
-        // not installed the CLI keeps using the in-process application layer.
+        // VM hosting lives in the agent. Definitions still resolve locally; every
+        // engine operation is an agent proxy RPC.
         _serviceClient = provider.GetService<IWsmServiceClient>();
         _imageImporter = provider.GetService<IContainerImageImporter>();
         _imageCustomizer = provider.GetService<IContainerImageCustomizer>();
         _wcowLayers = provider.GetService<IWcowLayerService>();
         _hcsLayout = provider.GetService<IHcsHostLayout>();
-        _containerDesktop = provider.GetService<IContainerDesktopHost>();
         _desktopView = provider.GetService<ICliDesktopView>();
     }
 
@@ -185,8 +181,9 @@ public sealed class CliApplication
             // lacks (the auto-detect path degrades to in-process instead).
             Console.Error.WriteLine($"Error: {ex.Message}");
             return ReportError(
-                "WsmAgent is not available; check 'wsm service status', start it " +
-                "('wsm service start' or 'wsm service run'), or drop --service to run in-process.",
+                "WsmAgent/tray is not available; check 'wsm service status', start the service " +
+                "('wsm service start') or run the owner tray as Administrator " +
+                "('Wsm.Service.Host.exe --user').",
                 quiet);
         }
         catch (Exception ex)
@@ -633,14 +630,12 @@ public sealed class CliApplication
     }
 
     /// <summary>
-    /// Decides whether a routable command should run through the agent service.
-    /// <c>--service</c> forces the service; <c>--local</c> forces the in-process
-    /// engine even when an agent is reachable (diagnostics and tests); by default
-    /// the agent pipe is probed once per invocation — and a standalone console
-    /// agent is spawned on demand when none answers — and the in-process path is
-    /// used when no agent can be reached. Returns <c>null</c> to select the
-    /// in-process
-    /// <see cref="ISandboxManager"/> path.
+    /// Decides whether a routable command should send its instructions through
+    /// the tray proxy. <c>--service</c> forces the proxy; <c>--local</c> is a
+    /// compatibility no-op because the control plane has no local engine. By
+    /// default the tray proxy is probed once per invocation and started on
+    /// demand. Returns <c>null</c> only when the proxy cannot be started, leaving
+    /// the caller to use the definition/application layer's agent proxies.
     /// </summary>
     private async Task<IWsmServiceClient?> TryGetServiceAsync(Dictionary<string, string?> options)
     {
@@ -673,11 +668,11 @@ public sealed class CliApplication
     private static bool IsForcedLocal(Dictionary<string, string?> options) => options.ContainsKey("local");
 
     /// <summary>
-    /// Runs <paramref name="viaService"/> when the agent service serves the call,
-    /// otherwise <paramref name="inProcess"/>. In auto-detect mode a service that
-    /// turns out to be unreachable degrades to the in-process path; domain
-    /// exceptions other than "service unavailable" surface exactly as they do
-    /// from the in-process manager.
+    /// Runs <paramref name="viaService"/> when the tray proxy serves the call,
+    /// otherwise <paramref name="inProcess"/>. The latter still uses the agent
+    /// command proxies; it never hosts a VM. A proxy that turns out to be
+    /// unreachable degrades to that proxy path, while domain exceptions surface
+    /// unchanged.
     /// </summary>
     private async Task<int> WithServiceAsync(
         Dictionary<string, string?> options,
@@ -728,15 +723,23 @@ public sealed class CliApplication
     /// </summary>
     private async Task<int> DesktopAsync(List<string> positional, Dictionary<string, string?> options)
     {
-        if (_containerDesktop is null)
+        if (_serviceClient is null)
         {
-            Console.Error.WriteLine("The container desktop channel is not composed into this host.");
+            Console.Error.WriteLine("The WSM agent client is not composed into this host.");
+            return 1;
+        }
+
+        var dataFolder = UiSettingsStore.Load().ResolveConfigDataFolder();
+        if (!await _serviceClient.EnsureAvailableAsync(dataFolder))
+        {
+            Console.Error.WriteLine("The WSM agent (tray/Service) is not available; the container desktop runs there.");
             return 1;
         }
 
         if (options.ContainsKey("list-providers"))
         {
-            Console.WriteLine($"Providers : {string.Join(", ", _containerDesktop.ProviderIds)}");
+            var providers = await _serviceClient.ListDesktopProvidersAsync();
+            Console.WriteLine($"Providers : {string.Join(", ", providers)}");
             Console.WriteLine("A sandbox's recipe picks one: Desktop.Provider (explicit id) wins over Desktop.Kind,");
             Console.WriteLine("and Desktop.Kind = None means the sandbox has no desktop at all.");
             return 0;
@@ -754,43 +757,55 @@ public sealed class CliApplication
         {
             if (byComputeSystem)
             {
-                await _containerDesktop.StopAsync(computeSystem!, containerRoot!);
+                await _serviceClient.StopAttachedDesktopAsync(computeSystem!, containerRoot!);
             }
             else
             {
-                await _containerDesktop.StopAsync(sandboxId);
+                await _serviceClient.StopDesktopAsync(id);
             }
 
             Console.WriteLine($"Container desktop {sandboxId} stopped.");
             return 0;
         }
 
-        var session = byComputeSystem
-            ? await _containerDesktop.AttachAsync(computeSystem!, containerRoot!, recipe)
-            : await _containerDesktop.StartAsync(sandboxId, recipe);
+        var plan = recipe.Desktop;
+        var status = byComputeSystem
+            ? await _serviceClient.AttachDesktopAsync(computeSystem!, containerRoot!)
+            : await _serviceClient.StartDesktopAsync(
+                id,
+                provider: string.IsNullOrWhiteSpace(plan.Provider) ? null : plan.Provider,
+                kind: plan.Kind == ContainerDesktopKind.None ? null : plan.Kind,
+                present: plan.PresentToInteractiveSession);
 
-        Console.WriteLine($"Desktop  : {session.SandboxId}");
-        Console.WriteLine($"Provider : {session.ProviderId}");
-        Console.WriteLine($"Root     : {session.ContainerRoot}");
-        Console.WriteLine($"Frames   : {session.FramePath}");
-        Console.WriteLine($"Geometry : {session.Geometry.Width}x{session.Geometry.Height} @ {session.Geometry.Fps}fps");
-        if (session.Windows is { Count: > 0 } windows)
+        Console.WriteLine($"Desktop  : {sandboxId}");
+        Console.WriteLine($"Provider : {status.ProviderId}");
+        if (byComputeSystem)
         {
-            Console.WriteLine($"Windows  : {windows.Count}");
-            foreach (var window in windows.Take(10))
-            {
-                Console.WriteLine($"  - {window.Width}x{window.Height} @({window.X},{window.Y}) {window.Title}");
-            }
+            Console.WriteLine($"Compute  : {computeSystem}");
+            Console.WriteLine($"Root     : {containerRoot}");
+        }
+        Console.WriteLine($"Frames   : {status.FramePath}");
+        Console.WriteLine($"Geometry : {status.Width}x{status.Height} @ {status.Fps}fps");
+        if (status.WindowCount is { } windows)
+        {
+            Console.WriteLine($"Windows  : {windows}");
         }
 
         var input = options.GetValueOrDefault("input");
         if (!string.IsNullOrWhiteSpace(input))
         {
-            await _containerDesktop.SendInputAsync(sandboxId, input!);
-            Console.WriteLine($"Input    : sent '{input}'");
+            if (byComputeSystem)
+            {
+                Console.Error.WriteLine("Input is only supported for a sandbox id, not a raw compute system.");
+            }
+            else
+            {
+                await _serviceClient.SendDesktopInputAsync(id, input!);
+                Console.WriteLine($"Input    : sent '{input}'");
+            }
         }
 
-        if (session.ViewerProcessId is { } viewer)
+        if (status.ViewerProcessId is { } viewer)
         {
             Console.WriteLine($"Viewer   : pid {viewer}");
         }
@@ -984,7 +999,7 @@ public sealed class CliApplication
     }
 
     /// <summary>
-    /// <c>wsm image …</c>: imports the base OS layer of a container image so the
+    /// <c>wsm image -?/c>: imports the base OS layer of a container image so the
     /// process isolation engine can build containers from it, and optionally
     /// patches an imported image so its containers boot a console session. A
     /// Windows Server image is exempt from HCS's host/image build-match rule on
@@ -1279,7 +1294,7 @@ public sealed class CliApplication
         return subcommand switch
         {
             "status" => await ServiceStatusAsync(),
-            "install" => await ServiceInstallAsync(),
+            "install" => await ServiceInstallAsync(options),
             "uninstall" => await ServiceUninstallAsync(),
             "run" => await ServiceRunAsync(),
             "start" => await ServiceStartAsync(),
@@ -1319,7 +1334,7 @@ public sealed class CliApplication
         };
         startInfo.ArgumentList.Add("--console");
         startInfo.ArgumentList.Add("--data");
-        startInfo.ArgumentList.Add(SandboxPersistenceOptions.DefaultConfigDataFolder);
+        startInfo.ArgumentList.Add(UiSettingsStore.Load().ResolveConfigDataFolder());
 
         using var process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Failed to start Wsm.Service.Host.exe.");
@@ -1329,14 +1344,20 @@ public sealed class CliApplication
         return process.ExitCode;
     }
 
-    /// <summary>Starts the SCM-installed WsmAgent service.</summary>
+    /// <summary>Starts the SCM-installed WsmAgent service and waits for RUNNING.</summary>
     private async Task<int> ServiceStartAsync()
     {
-        var result = await RunScAsync("start", "WsmAgent");
+        var result = await RunScAsync("start", WsmAgentService.Name);
         ReportSc(result);
-        if (result.ExitCode != 0)
+        if (result.ExitCode is not (0 or ServiceAlreadyRunning))
         {
             ReportScFailure(result);
+            return 1;
+        }
+
+        if (!await WaitForServiceStateAsync(running: true, TimeSpan.FromSeconds(30)))
+        {
+            Console.Error.WriteLine("Service 'WsmAgent' did not report RUNNING in time.");
             return 1;
         }
 
@@ -1351,13 +1372,13 @@ public sealed class CliApplication
     /// </summary>
     private async Task<int> ServiceStopAsync()
     {
-        var query = await RunScAsync("query", "WsmAgent");
+        var query = await RunScAsync("query", WsmAgentService.Name);
         var serviceRunning = query.ExitCode == 0
-            && query.StandardOutput.Contains("RUNNING", StringComparison.OrdinalIgnoreCase);
+            && ParseServiceState(query.StandardOutput) == 4;
 
         if (serviceRunning)
         {
-            var stop = await RunScAsync("stop", "WsmAgent");
+            var stop = await RunScAsync("stop", WsmAgentService.Name);
             ReportSc(stop);
             if (stop.ExitCode != 0)
             {
@@ -1365,6 +1386,13 @@ public sealed class CliApplication
                 return 1;
             }
 
+            if (!await WaitForServiceStateAsync(running: false, TimeSpan.FromSeconds(30)))
+            {
+                Console.Error.WriteLine("Service 'WsmAgent' did not stop in time.");
+                return 1;
+            }
+
+            await TaskkillAgentProcessesAsync();
             Console.WriteLine("Service 'WsmAgent' stopped.");
             return 0;
         }
@@ -1372,6 +1400,7 @@ public sealed class CliApplication
         if (_serviceClient is not null && await _serviceClient.IsAvailableAsync())
         {
             await _serviceClient.ShutdownAsync();
+            await TaskkillAgentProcessesAsync();
             Console.WriteLine("Standalone agent stopped.");
             return 0;
         }
@@ -1387,7 +1416,7 @@ public sealed class CliApplication
     /// </summary>
     private async Task<int> ServiceRestartAsync()
     {
-        var query = await RunScAsync("query", "WsmAgent");
+        var query = await RunScAsync("query", WsmAgentService.Name);
         if (query.ExitCode != 0)
         {
             ReportScFailure(query);
@@ -1395,13 +1424,19 @@ public sealed class CliApplication
             return 1;
         }
 
-        if (query.StandardOutput.Contains("RUNNING", StringComparison.OrdinalIgnoreCase))
+        if (ParseServiceState(query.StandardOutput) == 4)
         {
-            var stop = await RunScAsync("stop", "WsmAgent");
+            var stop = await RunScAsync("stop", WsmAgentService.Name);
             ReportSc(stop);
             if (stop.ExitCode != 0)
             {
                 ReportScFailure(stop);
+                return 1;
+            }
+
+            if (!await WaitForServiceStateAsync(running: false, TimeSpan.FromSeconds(30)))
+            {
+                Console.Error.WriteLine("Service 'WsmAgent' did not stop in time.");
                 return 1;
             }
         }
@@ -1417,18 +1452,26 @@ public sealed class CliApplication
     /// </summary>
     private async Task<int> ServiceStatusAsync()
     {
-        var available = _serviceClient is not null && await _serviceClient.IsAvailableAsync();
-        Console.WriteLine($"Agent pipe  : {(available ? "available" : "not available")}");
+        var dataFolder = UiSettingsStore.Load().ResolveConfigDataFolder();
+        var available = _serviceClient is not null
+            && await _serviceClient.EnsureAvailableAsync(dataFolder);
+        Console.WriteLine($"User proxy  : {(available ? "available" : "not available")}");
 
-        var result = await RunScAsync("query", "WsmAgent");
+        var result = await RunScAsync("query", WsmAgentService.Name);
         ReportSc(result);
         ReportScFailure(result);
 
         return available ? 0 : 1;
     }
 
-    private async Task<int> ServiceInstallAsync()
+    private async Task<int> ServiceInstallAsync(Dictionary<string, string?> options)
     {
+        if (!_elevation.IsElevated)
+        {
+            Console.Error.WriteLine("Installing the WsmAgent service requires an elevated (administrator) prompt.");
+            return 1;
+        }
+
         var exe = ServiceHostExeLocator.Find();
         if (exe is null)
         {
@@ -1437,18 +1480,44 @@ public sealed class CliApplication
             return 1;
         }
 
+        var dataFolder = options.GetValueOrDefault("data")
+            ?? UiSettingsStore.Load().ResolveConfigDataFolder();
+        if (!Path.IsPathFullyQualified(dataFolder))
+        {
+            Console.Error.WriteLine($"The service data folder must be absolute: '{dataFolder}'.");
+            return 1;
+        }
+
+        var serviceExists = (await RunScAsync("query", WsmAgentService.Name)).ExitCode == 0;
+        if (serviceExists && !options.ContainsKey("force"))
+        {
+            Console.Error.WriteLine("WsmAgent is already installed. Re-run with --force to replace it.");
+            return 1;
+        }
+
+        if (serviceExists)
+        {
+            var stop = await RunScAsync("stop", WsmAgentService.Name);
+            ReportSc(stop);
+            _ = await WaitForServiceStateAsync(running: false, TimeSpan.FromSeconds(30));
+            var delete = await RunScAsync("delete", WsmAgentService.Name);
+            ReportSc(delete);
+            _ = await WaitForServiceDeletedAsync(TimeSpan.FromSeconds(15));
+        }
+
+        // A user-mode owner tray may still hold \\.\pipe\wsm-agent. It must be
+        // stopped before a service with the same engine pipe can start.
+        await TaskkillAgentProcessesAsync();
+        await Task.Delay(300);
+
         Console.WriteLine($"Installing service 'WsmAgent' -> {exe}");
-
-        // Share the user's config & data folder with the LocalSystem service: the
-        // agent would otherwise resolve SandboxPersistenceOptions against
-        // %USERPROFILE% of LocalSystem and never find the user's .wsm files. This
-        // is resolved exactly as this CLI's own persistence resolves it today (the
-        // CLI does not honour UiSettings, so it is the default folder that
-        // 'wsm create' writes to); the host overrides its own options with --data.
-        var dataFolder = SandboxPersistenceOptions.DefaultConfigDataFolder;
         var binPath = $"\"{exe}\" --data \"{dataFolder}\"";
+        var result = await RunScAsync(
+            "create", WsmAgentService.Name,
+            "binPath=", binPath,
+            "start=", "auto",
+            "DisplayName=", "Windows Sandbox Manager Agent");
 
-        var result = await RunScAsync("create", "WsmAgent", "binPath=", binPath, "start=", "auto");
         ReportSc(result);
         if (result.ExitCode != 0)
         {
@@ -1456,9 +1525,14 @@ public sealed class CliApplication
             return 1;
         }
 
-        // Best effort: a description is nice but never fatal to the install.
-        var description = await RunScAsync("description", "WsmAgent", "Windows Sandbox Manager agent (holds sandbox VM lifetimes).");
-        ReportSc(description);
+        // Best effort: description and recovery are nice but never fatal.
+        ReportSc(await RunScAsync(
+            "description", WsmAgentService.Name,
+            "Windows Sandbox Manager agent: owns the sandbox VM engines and the per-session tray proxy."));
+        ReportSc(await RunScAsync(
+            "failure", WsmAgentService.Name,
+            "reset=", "86400",
+            "actions=", "restart/5000/restart/10000/restart/30000"));
 
         Console.WriteLine("Service 'WsmAgent' installed.");
         return 0;
@@ -1466,16 +1540,106 @@ public sealed class CliApplication
 
     private async Task<int> ServiceUninstallAsync()
     {
-        var result = await RunScAsync("delete", "WsmAgent");
-        ReportSc(result);
-        if (result.ExitCode != 0)
+        if (!_elevation.IsElevated)
         {
-            ReportScFailure(result);
+            Console.Error.WriteLine("Removing the WsmAgent service requires an elevated (administrator) prompt.");
             return 1;
         }
 
+        var query = await RunScAsync("query", WsmAgentService.Name);
+        if (query.ExitCode == 0)
+        {
+            _ = await RunScAsync("stop", WsmAgentService.Name);
+            _ = await WaitForServiceStateAsync(running: false, TimeSpan.FromSeconds(30));
+            var result = await RunScAsync("delete", WsmAgentService.Name);
+            ReportSc(result);
+            if (result.ExitCode != 0)
+            {
+                ReportScFailure(result);
+                return 1;
+            }
+
+            _ = await WaitForServiceDeletedAsync(TimeSpan.FromSeconds(15));
+        }
+
+        await TaskkillAgentProcessesAsync();
         Console.WriteLine("Service 'WsmAgent' uninstalled.");
         return 0;
+    }
+
+    private const int ServiceAlreadyRunning = 1056;
+
+    private async Task<bool> WaitForServiceStateAsync(bool running, TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var query = await RunScAsync("query", WsmAgentService.Name);
+            if (query.ExitCode != 0)
+            {
+                return false;
+            }
+
+            var state = ParseServiceState(query.StandardOutput);
+            if (state == (running ? 4 : 1))
+            {
+                return true;
+            }
+
+            await Task.Delay(500);
+        }
+
+        return false;
+    }
+
+    private static int ParseServiceState(string output)
+    {
+        var match = Regex.Match(output, @"STATE\s*:\s*(\d+)", RegexOptions.IgnoreCase);
+        return match.Success && int.TryParse(match.Groups[1].Value, out var state) ? state : -1;
+    }
+
+    private async Task<bool> WaitForServiceDeletedAsync(TimeSpan timeout)
+    {
+        var deadline = DateTime.UtcNow + timeout;
+        while (DateTime.UtcNow < deadline)
+        {
+            var query = await RunScAsync("query", WsmAgentService.Name);
+            if (query.ExitCode == 1060)
+            {
+                return true;
+            }
+
+            await Task.Delay(500);
+        }
+
+        return false;
+    }
+
+    /// <summary>Stops a leftover user-mode owner/proxy tray (never the SCM service).</summary>
+    private static async Task TaskkillAgentProcessesAsync()
+    {
+        try
+        {
+            var startInfo = new ProcessStartInfo("taskkill.exe")
+            {
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            startInfo.ArgumentList.Add("/F");
+            startInfo.ArgumentList.Add("/IM");
+            startInfo.ArgumentList.Add("Wsm.Service.Host.exe");
+            using var process = Process.Start(startInfo);
+            if (process is not null)
+            {
+                await process.WaitForExitAsync();
+            }
+        }
+        catch
+        {
+            // Best effort; the service may already be gone.
+        }
     }
 
     /// <summary>
@@ -1617,7 +1781,7 @@ public sealed class CliApplication
     };
 
     /// <summary>
-    /// <c>pipe</c> (default, fastest) or <c>tcp</c> — the latter makes the guest
+    /// <c>pipe</c> (default, fastest) or <c>tcp</c> -?the latter makes the guest
     /// listen on 3389 so an ordinary <c>mstsc</c> can connect (needs networking).
     /// </summary>
     private static RdpTransportKind ParseTransport(string? value) => value?.ToLowerInvariant() switch
@@ -1721,15 +1885,17 @@ public sealed class CliApplication
               checkpoint save <id> <name> [--template]  Save a checkpoint
               checkpoint list <id>                      List checkpoints
               checkpoint restore <id> <checkpointId>    Restore a checkpoint
-              service status                  Show the agent pipe and WsmAgent service state
-                                              (exits 1 when the agent/pipe is unavailable)
-              service install                 Register the WsmAgent Windows service (needs admin);
-                                              pins the agent to your current WsmContainers folder
-              service uninstall               Remove the WsmAgent Windows service (needs admin)
-              service run                     Run a standalone agent in the foreground (no
-                                              service install needed); Ctrl+C to stop
+              service status                  Show the per-session tray proxy and WsmAgent service state
+                                              (exits 1 when the tray/proxy is unavailable)
+              service install [--force] [--data <folder>]
+                                              Register and configure the WsmAgent Windows service
+                                              (needs admin). The data folder defaults to the GUI's
+                                              ui-settings.json folder; --force replaces an old service
+              service uninstall               Stop the tray/service and remove WsmAgent (needs admin)
+              service run                     Run the owner host in the foreground (no service
+                                              install needed); Ctrl+C to stop
               service start                   Start the installed WsmAgent service
-              service stop                    Stop the agent (SCM service or standalone agent)
+              service stop                    Stop the agent (SCM service, owner tray or standalone agent)
               service restart                 Restart the installed WsmAgent service
               image import <ref> <path>       Import the base OS layer of a Windows
                                               container image for the process-isolation
@@ -1765,14 +1931,10 @@ public sealed class CliApplication
               elevate                         Relaunch elevated (needed for HCS)
 
             options:
-              --service                 Force commands through the resident WsmAgent service.
-                                        By default the agent pipe is probed automatically,
-                                        a standalone agent is spawned on demand when none
-                                        answers, and the CLI falls back to the in-process
-                                        engine when no agent can be started. Affects:
-                                        running, start, stop, connect, exec, ip, share.
-              --local                   Force the in-process engine even when an agent is
-                                        running or can be started (diagnostics and tests).
+              --service                 Force commands through the per-session tray proxy.
+              --local                   Compatibility switch; it is ignored because VM hosting
+                                        lives exclusively in the tray/Service (there is no
+                                        in-process engine in the control plane).
               --quiet                   Hide the console window and surface failures in a message
                                         box. Intended for desktop shortcuts that run 'connect'.
 

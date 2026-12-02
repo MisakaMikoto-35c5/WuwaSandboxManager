@@ -80,6 +80,14 @@ public interface ISandboxManager
     /// <summary>Returns the guest IP addresses of an instance.</summary>
     Task<IReadOnlyList<string>> GetIpAddressesAsync(Guid id, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Reclaims the on-disk data owned by the instance's engine (HCS disks,
+    /// container scratch, ...) after the instance has been stopped. Engines
+    /// without host-side storage leave this as a no-op; the default
+    /// implementation keeps existing test doubles source-compatible.
+    /// </summary>
+    Task DeleteDataAsync(Guid id, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     /// <summary>Maps a host folder into a running instance and records it on the definition.</summary>
     Task MapFolderAsync(Guid id, MappedFolder folder, CancellationToken cancellationToken = default);
 

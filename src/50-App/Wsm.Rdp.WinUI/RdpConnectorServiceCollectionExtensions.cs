@@ -2,17 +2,15 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wsm.Application;
 using Wsm.Connection.RdpBase;
-using Wsm.Engine.Hcs;
-using Wsm.Engine.WindowsContainer;
-using Wsm.Engine.WindowsSandbox;
 using Wsm.Localization;
+using Wsm.Service.Client;
 
 namespace Wsm.Rdp.WinUI;
 
 /// <summary>
-/// Composition for the WinUI 3 RDP connector host: the application layer (for
-/// the toolbar's lifecycle controls), all engines, the RDPBASE connector factory
-/// and the non-UI localization resource.
+/// Composition for the WinUI 3 RDP connector host. The connector only presents
+/// the session and drives lifecycle commands; VM hosting lives in the WSM agent,
+/// so this host composes the agent command proxies instead of real engines.
 /// </summary>
 public static class RdpConnectorServiceCollectionExtensions
 {
@@ -23,9 +21,7 @@ public static class RdpConnectorServiceCollectionExtensions
             .SetMinimumLevel(LogLevel.Warning));
 
         services.AddSandboxApplication();
-        services.AddHcsEngine();
-        services.AddWindowsSandboxEngine();
-        services.AddWindowsContainerEngine();
+        services.AddAgentSandboxEngines();
         services.AddRdpBase();
         services.AddWsmLocalization();
         return services;

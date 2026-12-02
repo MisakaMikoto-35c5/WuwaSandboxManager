@@ -132,6 +132,9 @@ public sealed class ServiceBackedSandboxManager : ISandboxManager
     public Task ConnectAsync(Guid id, SandboxConnectionMode mode, string? remoteAppProgram = null, string? remoteAppArguments = null, CancellationToken cancellationToken = default)
         => _inner.ConnectAsync(id, mode, remoteAppProgram, remoteAppArguments, cancellationToken);
 
+    public Task DeleteDataAsync(Guid id, CancellationToken cancellationToken = default)
+        => _inner.DeleteDataAsync(id, cancellationToken);
+
     public Task<IReadOnlyList<string>> GetIpAddressesAsync(Guid id, CancellationToken cancellationToken = default)
         => RouteAsync(
             () => _service.GetIpAddressesAsync(id, cancellationToken),

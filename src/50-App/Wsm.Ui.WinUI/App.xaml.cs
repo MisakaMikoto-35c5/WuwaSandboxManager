@@ -34,10 +34,32 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     public App()
     {
+        UnhandledException += (_, e) => GuiErrorLog.Write(e.Exception, "Application.UnhandledException");
+        AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+        {
+            if (e.ExceptionObject is Exception exception)
+            {
+                GuiErrorLog.Write(exception, "AppDomain.UnhandledException");
+            }
+        };
+        TaskScheduler.UnobservedTaskException += (_, e) =>
+        {
+            GuiErrorLog.Write(e.Exception, "TaskScheduler.UnobservedTaskException");
+            e.SetObserved();
+        };
+
         // Must run before InitializeComponent: the XAML resource context is
         // created lazily on first use and caches the active language.
         ApplyPersistedCulture();
-        InitializeComponent();
+        try
+        {
+            InitializeComponent();
+        }
+        catch (Exception ex)
+        {
+            GuiErrorLog.Write(ex, "App.InitializeComponent");
+            throw;
+        }
     }
 
     /// <summary>The service provider, available once <see cref="OnLaunched"/> has run.</summary>
@@ -57,10 +79,18 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     private void ShowMainWindow(string? openManifestPath)
     {
-        var window = new MainWindow(Services, openManifestPath);
-        window.Closed += OnWindowClosed;
-        _window = window;
-        window.Activate();
+        try
+        {
+            var window = new MainWindow(Services, openManifestPath);
+            window.Closed += OnWindowClosed;
+            _window = window;
+            window.Activate();
+        }
+        catch (Exception ex)
+        {
+            GuiErrorLog.Write(ex, "App.ShowMainWindow");
+            throw;
+        }
     }
 
     private async void OnWindowClosed(object sender, WindowEventArgs args)

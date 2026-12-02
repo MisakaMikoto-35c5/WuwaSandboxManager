@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Wsm.Container.Images;
+using Wsm.Container.Images.Internal;
 using Wsm.Engine.WindowsContainer;
 using Wsm.Engine.WindowsContainer.Internal;
 using Wsm.Hcs.Layout;

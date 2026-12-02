@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 using Wsm.Hcs.Layout;
 using Wsm.Hcs.Storage;
 
-namespace Wsm.Engine.WindowsContainer.Internal;
+namespace Wsm.Container.Images.Internal;
 
 /// <summary>Host OS build and SKU, read from the registry (with a safe fallback).</summary>
 internal sealed record HostOsInfo(int Build, bool IsWindows11Client)

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using System.Text;
 
 namespace Wsm.Connection.RemoteApp.Internal;
@@ -10,9 +11,18 @@ namespace Wsm.Connection.RemoteApp.Internal;
 /// <c>connect &lt;id&gt; --remoteapp --program "&lt;program&gt;"
 /// [--program-args "&lt;args&gt;"] --quiet</c>.
 /// </summary>
-internal sealed class ShellLinkShortcutWriter : IRemoteAppShortcutWriter
+/// <remarks>
+/// The interfaces use .NET's source-generated COM interop
+/// (<see cref="GeneratedComInterfaceAttribute"/>) instead of <c>[ComImport]</c>.
+/// Built-in COM interop generates IL stubs at run time and is not supported by
+/// Native AOT, which both the AOT CLI and the AOT WinUI manager need here.
+/// </remarks>
+internal sealed partial class ShellLinkShortcutWriter : IRemoteAppShortcutWriter
 {
-    public void Create(RemoteAppShortcutRequest request)
+    private const uint ClsCtxInprocServer = 1;
+    private static readonly Guid ShellLinkClsid = new("00021401-0000-0000-C000-000000000046");
+
+    public unsafe void Create(RemoteAppShortcutRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrWhiteSpace(request.LinkPath))
@@ -31,24 +41,36 @@ internal sealed class ShellLinkShortcutWriter : IRemoteAppShortcutWriter
             Directory.CreateDirectory(directory);
         }
 
-        var linkType = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"))
-            ?? throw new InvalidOperationException("The shell link COM class is not registered.");
-        var link = (IShellLinkW)Activator.CreateInstance(linkType)!;
-        try
+        var clsid = ShellLinkClsid;
+        var iid = typeof(IShellLinkW).GUID;
+        var hr = CoCreateInstance(in clsid, IntPtr.Zero, ClsCtxInprocServer, in iid, out var linkPointer);
+        if (hr < 0)
         {
-            link.SetPath(request.CliExecutablePath);
-            link.SetArguments(BuildArguments(request));
-            link.SetWorkingDirectory(Path.GetDirectoryName(request.CliExecutablePath) ?? string.Empty);
-            link.SetDescription(request.Description ?? request.Program);
-            link.SetShowCmd(1); // SW_SHOWNORMAL
-            link.SetIconLocation(request.IconPath ?? MstscClientTracker.ClientExecutablePath(), 0);
+            throw new InvalidOperationException(
+                $"The shell link COM class could not be created (HRESULT 0x{hr:X8}).");
+        }
 
-            ((IPersistFile)link).Save(request.LinkPath, fRemember: true);
-        }
-        finally
+        var link = ComInterfaceMarshaller<IShellLinkW>.ConvertToManaged((void*)linkPointer)
+            ?? throw new InvalidOperationException("The shell link COM class returned no interface.");
+
+        link.SetPath(request.CliExecutablePath);
+        link.SetArguments(BuildArguments(request));
+        link.SetWorkingDirectory(Path.GetDirectoryName(request.CliExecutablePath) ?? string.Empty);
+        link.SetDescription(request.Description ?? request.Program);
+        link.SetShowCmd(1); // SW_SHOWNORMAL
+        link.SetIconLocation(request.IconPath ?? MstscClientTracker.ClientExecutablePath(), 0);
+
+        var persistFileId = typeof(IPersistFile).GUID;
+        hr = Marshal.QueryInterface(linkPointer, in persistFileId, out var persistPointer);
+        if (hr < 0)
         {
-            Marshal.FinalReleaseComObject(link);
+            throw new InvalidOperationException(
+                $"The shell link COM class does not expose IPersistFile (HRESULT 0x{hr:X8}).");
         }
+
+        var persistFile = ComInterfaceMarshaller<IPersistFile>.ConvertToManaged((void*)persistPointer)
+            ?? throw new InvalidOperationException("The shell link COM class returned no IPersistFile.");
+        persistFile.Save(request.LinkPath, fRemember: 1);
     }
 
     /// <summary>The <c>wsm connect</c> command line the shortcut runs.</summary>
@@ -70,28 +92,40 @@ internal sealed class ShellLinkShortcutWriter : IRemoteAppShortcutWriter
         return arguments.ToString();
     }
 
-    [ComImport]
+    [DllImport("ole32.dll", ExactSpelling = true)]
+    private static extern int CoCreateInstance(
+        in Guid rclsid,
+        IntPtr pUnkOuter,
+        uint dwClsContext,
+        in Guid riid,
+        out IntPtr ppv);
+
+    /// <summary>
+    /// <c>IShellLinkW</c> (<c>000214F9-…</c>). Only the setters are called; the
+    /// earlier slots are declared with pointer-shaped signatures to keep the
+    /// vtable order correct without needing their marshalling support.
+    /// </summary>
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)]
     [Guid("000214F9-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IShellLinkW
+    internal partial interface IShellLinkW
     {
-        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cch, IntPtr pfd, uint fFlags);
+        void GetPath(IntPtr pszFile, int cch, IntPtr pfd, uint fFlags);
 
         void GetIDList(out IntPtr ppidl);
 
         void SetIDList(IntPtr pidl);
 
-        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cch);
+        void GetDescription(IntPtr pszName, int cch);
 
-        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void SetDescription(string pszName);
 
-        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cch);
+        void GetWorkingDirectory(IntPtr pszDir, int cch);
 
-        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void SetWorkingDirectory(string pszDir);
 
-        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cch);
+        void GetArguments(IntPtr pszArgs, int cch);
 
-        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void SetArguments(string pszArgs);
 
         void GetHotkey(out short pwHotkey);
 
@@ -101,33 +135,33 @@ internal sealed class ShellLinkShortcutWriter : IRemoteAppShortcutWriter
 
         void SetShowCmd(int iShowCmd);
 
-        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cch, out int piIcon);
+        void GetIconLocation(IntPtr pszIconPath, int cch, out int piIcon);
 
-        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetIconLocation(string pszIconPath, int iIcon);
 
-        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void SetRelativePath(string pszPathRel, uint dwReserved);
 
         void Resolve(IntPtr hwnd, uint fFlags);
 
-        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+        void SetPath(string pszFile);
     }
 
-    [ComImport]
+    /// <summary><c>IPersistFile</c> (<c>0000010b-…</c>— only <c>Save</c> is called.</summary>
+    [GeneratedComInterface(StringMarshalling = StringMarshalling.Utf16)]
     [Guid("0000010b-0000-0000-C000-000000000046")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface IPersistFile
+    internal partial interface IPersistFile
     {
         void GetClassID(out Guid pClassID);
 
         [PreserveSig]
         int IsDirty();
 
-        void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+        void Load(string pszFileName, uint dwMode);
 
-        void Save([MarshalAs(UnmanagedType.LPWStr)] string? pszFileName, [MarshalAs(UnmanagedType.Bool)] bool fRemember);
+        void Save(string? pszFileName, int fRemember);
 
-        void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+        void SaveCompleted(string pszFileName);
 
-        void GetCurFile([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder ppszFileName);
+        void GetCurFile(IntPtr ppszFileName);
     }
 }

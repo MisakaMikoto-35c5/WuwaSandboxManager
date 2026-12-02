@@ -1,26 +1,24 @@
+using System.Diagnostics;
 using System.IO.Pipes;
 using System.Security.Principal;
 using Grpc.Net.Client;
+using Wsm.Service.Contracts;
 
 namespace Wsm.Service.Client.Internal;
 
 /// <summary>
 /// Builds - and caches for the process lifetime - the single gRPC channel that
-/// speaks HTTP/2 over the WSM agent control named pipe
-/// (<c>\\.\pipe\wsm-agent</c>). The address is a dummy HTTP URL; the custom
-/// <see cref="SocketsHttpHandler.ConnectCallback"/> dials the pipe instead of a
-/// TCP socket.
+/// speaks HTTP/2 to the WSM agent. The control plane never dials the service
+/// pipe directly: it connects to its per-session tray proxy
+/// (<c>\\.\pipe\wsm-agent-user-&lt;sessionId&gt;</c>), which forwards to the
+/// Windows service (or to the owner tray host when no service is installed).
 /// </summary>
 internal sealed class NamedPipeWsmServiceChannelFactory
 {
-    /// <summary>The fixed control pipe exposed by the WSM agent service.</summary>
-    public const string PipeName = "wsm-agent";
+    /// <summary>The engine pipe owned by the Service/owner host; not dialled by control plane.</summary>
+    public const string PipeName = WsmAgentPipes.Service;
 
-    /// <summary>
-    /// Fallback deadline for a service call that does not specify its own. In
-    /// practice every call site passes a per-RPC deadline (see
-    /// <c>WsmServiceClient</c>), so this only guards accidental omissions.
-    /// </summary>
+    /// <summary>Fallback deadline for a service call that does not specify its own.</summary>
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>Short deadline used by the <c>IsAvailable</c> probe.</summary>
@@ -36,6 +34,9 @@ internal sealed class NamedPipeWsmServiceChannelFactory
     /// <summary>The cached, process-wide channel used by every call.</summary>
     public GrpcChannel Channel => _channel.Value;
 
+    /// <summary>The tray proxy pipe this process connects to.</summary>
+    public static string UserPipeName => WsmAgentPipes.User(Process.GetCurrentProcess().SessionId);
+
     private static GrpcChannel CreateChannel()
     {
         var handler = new SocketsHttpHandler
@@ -49,9 +50,8 @@ internal sealed class NamedPipeWsmServiceChannelFactory
         };
 
         // The scheme is a lie (the ConnectCallback dials the pipe, not a TCP
-        // socket), but it is load-bearing: "https" makes the handler try to wrap
-        // the plaintext pipe stream in TLS, so every RPC fails. "http" keeps the
-        // stream plaintext, matching NamedPipeGrpcChannelFactory's prior art.
+        // socket), but it is load-bearing: "https" would wrap the plaintext pipe
+        // in TLS. "http" keeps the stream plaintext.
         return GrpcChannel.ForAddress("http://localhost", new GrpcChannelOptions
         {
             HttpHandler = handler,
@@ -63,7 +63,7 @@ internal sealed class NamedPipeWsmServiceChannelFactory
     {
         var stream = new NamedPipeClientStream(
             ".",
-            PipeName,
+            UserPipeName,
             PipeDirection.InOut,
             PipeOptions.WriteThrough | PipeOptions.Asynchronous,
             TokenImpersonationLevel.Anonymous);

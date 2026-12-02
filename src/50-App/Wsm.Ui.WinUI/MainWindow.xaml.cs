@@ -10,8 +10,8 @@ using WinRT.Interop;
 using Wsm.Application;
 using Wsm.Connection.ContainerDesktop;
 using Wsm.Connection.RemoteApp;
+using Wsm.Container.Images;
 using Wsm.Domain.ValueObjects;
-using Wsm.Engine.WindowsContainer;
 using Wsm.Engines.Abstractions;
 using Wsm.Hcs.Storage;
 using Wsm.Host.Elevation;
@@ -44,7 +44,16 @@ public sealed partial class MainWindow : Window
 
     public MainWindow(IServiceProvider services, string? openManifestPath)
     {
-        InitializeComponent();
+        try
+        {
+            InitializeComponent();
+        }
+        catch (Exception ex)
+        {
+            GuiErrorLog.Write(ex, "MainWindow.InitializeComponent");
+            throw;
+        }
+
         Title = "Windows Sandbox Manager";
 
         _localizer = services.GetRequiredService<IAppLocalizer>();
@@ -77,8 +86,7 @@ public sealed partial class MainWindow : Window
             services.GetRequiredService<IContainerImageImporter>(),
             services.GetRequiredService<IContainerIsolationPolicy>(),
             services,
-            agentClient,
-            services.GetService<IContainerDesktopHost>());
+            agentClient);
 
         _appliedRdpConnector = ViewModel.SelectedRdpConnector?.Kind ?? RdpConnectorKind.Wpf;
 
@@ -91,6 +99,17 @@ public sealed partial class MainWindow : Window
     }
 
     public MainViewModel ViewModel { get; }
+
+    /// <summary>
+    /// Compiled-binding projection helpers. x:Bind resolves converters from the
+    /// root <see cref="FrameworkElement"/>, but a WinUI 3 <see cref="Window"/>
+    /// is not one; these functions keep every Visibility binding compiled and
+    /// AOT-safe instead of falling back to reflection-based converters.
+    /// </summary>
+    public Visibility VisibleWhen(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Inverse of <see cref="VisibleWhen"/>.</summary>
+    public Visibility CollapsedWhen(bool value) => value ? Visibility.Collapsed : Visibility.Visible;
 
     private void TryEnableMica()
     {
@@ -454,6 +473,45 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             GuiErrorLog.Write(ex, nameof(MainWindow));
             ViewModel.Status = ex.Message;
+        }
+    }
+
+    // Commands that live on the selected instance's view model are dispatched
+    // from code-behind: x:Bind inside a DataTemplate resolves against the item,
+    // not the window, so a compiled binding cannot reach the owner view model.
+    private void OnLaunchProgramClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.Selected is { } vm
+            && sender is Button { Tag: QuickLaunchProgram program })
+        {
+            _ = vm.LaunchProgramCommand.ExecuteAsync(program);
+        }
+    }
+
+    private void OnRemoveFolderClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.Selected is { } vm
+            && sender is Button { Tag: MappedFolderItem folder })
+        {
+            vm.RemoveFolderCommand.Execute(folder);
+        }
+    }
+
+    private void OnRemoveLogonClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.Selected is { } vm
+            && sender is Button { Tag: LogonCommand command })
+        {
+            vm.RemoveLogonCommand.Execute(command);
+        }
+    }
+
+    private void OnRemoveRailAppClick(object sender, RoutedEventArgs e)
+    {
+        if (ViewModel.Selected is { } vm
+            && sender is Button { Tag: RailApp app })
+        {
+            vm.RemoveRailAppCommand.Execute(app);
         }
     }
 

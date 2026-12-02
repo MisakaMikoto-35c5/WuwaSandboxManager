@@ -115,6 +115,68 @@ public static class WsmServiceMapping
     public static Guid ToVmId(this string? vmId)
         => Guid.TryParse(vmId, out var value) ? value : Guid.Empty;
 
+    // ---- SandboxEngineKind <-> int32 ------------------------------------
+
+    /// <summary>Maps the proto <c>engine</c> field to a sandbox engine kind.</summary>
+    public static SandboxEngineKind ToSandboxEngineKind(this int engine)
+    {
+        if (!Enum.IsDefined(typeof(SandboxEngineKind), engine))
+        {
+            throw new SandboxValidationException($"'{engine}' is not a valid sandbox engine kind.");
+        }
+
+        return (SandboxEngineKind)engine;
+    }
+
+    // ---- SandboxCheckpoint <-> proto ------------------------------------
+
+    /// <summary>Projects a domain checkpoint onto its wire reply.</summary>
+    public static CheckpointReply ToCheckpointReply(this SandboxCheckpoint checkpoint)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        return new CheckpointReply
+        {
+            CheckpointId = checkpoint.Id.ToString("D"),
+            Name = checkpoint.Name,
+            Type = (int)checkpoint.Type,
+            StatePath = checkpoint.StatePath,
+            CreatedUnixMs = checkpoint.CreatedUtc.ToUnixTimeMilliseconds(),
+        };
+    }
+
+    /// <summary>Rebuilds a domain checkpoint from its wire reply.</summary>
+    public static SandboxCheckpoint ToSandboxCheckpoint(this CheckpointReply reply)
+    {
+        ArgumentNullException.ThrowIfNull(reply);
+
+        if (!Guid.TryParse(reply.CheckpointId, out var id))
+        {
+            throw new SandboxValidationException(
+                $"'{reply.CheckpointId}' is not a valid checkpoint id (expected a GUID).");
+        }
+
+        if (!Enum.IsDefined(typeof(SandboxCheckpointType), reply.Type))
+        {
+            throw new SandboxValidationException($"'{reply.Type}' is not a valid checkpoint type.");
+        }
+
+        return new SandboxCheckpoint(
+            id,
+            reply.Name,
+            (SandboxCheckpointType)reply.Type,
+            reply.StatePath,
+            DateTimeOffset.FromUnixTimeMilliseconds(reply.CreatedUnixMs));
+    }
+
+    /// <summary>Builds a checkpoint list reply.</summary>
+    public static CheckpointListReply ToCheckpointListReply(IEnumerable<SandboxCheckpoint> checkpoints)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoints);
+        var reply = new CheckpointListReply();
+        reply.Checkpoints.AddRange(checkpoints.Select(ToCheckpointReply));
+        return reply;
+    }
+
     // ---- SandboxRuntimeInfo <-> RuntimeReply -----------------------------
 
     /// <summary>Projects a <see cref="SandboxRuntimeInfo"/> onto a <see cref="RuntimeReply"/>.</summary>

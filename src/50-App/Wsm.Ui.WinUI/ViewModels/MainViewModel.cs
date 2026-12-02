@@ -5,10 +5,10 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.UI.Dispatching;
+using Wsm.Container.Images;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
 using Wsm.Application;
-using Wsm.Engine.WindowsContainer;
 using Wsm.Engines.Abstractions;
 using Wsm.Hcs.Storage;
 using Wsm.Host.Elevation;
@@ -47,8 +47,7 @@ public sealed partial class MainViewModel : ObservableObject
         IContainerImageImporter imageImporter,
         IContainerIsolationPolicy isolation,
         IServiceProvider services,
-        IWsmServiceClient? serviceClient = null,
-        IContainerDesktopHost? containerDesktop = null)
+        IWsmServiceClient? serviceClient = null)
     {
         _manager = manager;
         _registry = registry;
@@ -59,7 +58,8 @@ public sealed partial class MainViewModel : ObservableObject
         _services = services;
 
         ContainerDesktop = new ContainerDesktopConnector(
-            serviceClient, containerDesktop, UiSettingsStore.Load().ResolveConfigDataFolder());
+            serviceClient ?? throw new InvalidOperationException("The WinUI control plane requires the WSM agent client."),
+            UiSettingsStore.Load().ResolveConfigDataFolder());
 
         IsElevated = elevation.IsElevated;
         BuildBranch = _policy.CurrentBuildBranch ?? "—";
@@ -68,7 +68,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         var settings = UiSettingsStore.Load();
         ConfigDataFolder = settings.ResolveConfigDataFolder();
-        foreach (var app in settings.QuickLaunchApps)
+        foreach (var app in settings.QuickLaunchApps ?? [])
         {
             GlobalRailApps.Add(app);
         }
@@ -87,16 +87,16 @@ public sealed partial class MainViewModel : ObservableObject
         Instances.CollectionChanged += (_, _) => OnPropertyChanged(nameof(HasInstances));
         BuildEngines();
         BuildEngineOptions();
-        NewDesktopKindOptions =
-        [
-            new EnumOption<ContainerDesktopKind>(ContainerDesktopKind.None, _l["DesktopKind.None.Text"]),
-            new EnumOption<ContainerDesktopKind>(ContainerDesktopKind.FrameBuffer, _l["DesktopKind.FrameBuffer.Text"]),
-            new EnumOption<ContainerDesktopKind>(ContainerDesktopKind.WindowMirror, _l["DesktopKind.WindowMirror.Text"]),
-        ];
+        NewDesktopKindOptions = new ObservableCollection<EnumOption<ContainerDesktopKind>>
+        {
+            new(ContainerDesktopKind.None, _l["DesktopKind.None.Text"]),
+            new(ContainerDesktopKind.FrameBuffer, _l["DesktopKind.FrameBuffer.Text"]),
+            new(ContainerDesktopKind.WindowMirror, _l["DesktopKind.WindowMirror.Text"]),
+        };
         UpdateContainerIsolationStatus();
-        Languages = LanguageOption.CreateDefaults();
+        Languages = new ObservableCollection<LanguageOption>(LanguageOption.CreateDefaults());
         SelectedLanguage = LanguageOption.Resolve(_l.CurrentCulture.Name);
-        RdpConnectors = RdpConnectorOption.CreateDefaults();
+        RdpConnectors = new ObservableCollection<RdpConnectorOption>(RdpConnectorOption.CreateDefaults());
         SelectedRdpConnector = RdpConnectorOption.Resolve(UiSettingsStore.Load().RdpConnector);
         UpdateEnvironmentSummary();
         ResetNewInstance();
@@ -120,10 +120,10 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Engine choices for the creation dialog ("Auto" first, then engines).</summary>
     public ObservableCollection<EngineSelectOption> NewEngineOptions { get; } = [];
 
-    public IReadOnlyList<LanguageOption> Languages { get; }
+    public ObservableCollection<LanguageOption> Languages { get; }
 
     /// <summary>The selectable RDP connector presentations (WPF, WinUI 3).</summary>
-    public IReadOnlyList<RdpConnectorOption> RdpConnectors { get; }
+    public ObservableCollection<RdpConnectorOption> RdpConnectors { get; }
 
     /// <summary>
     /// The user-selectable config &amp; data folder. Resolved once at startup from
@@ -185,7 +185,7 @@ public sealed partial class MainViewModel : ObservableObject
     public bool IsNewContainerEngine => NewEngine == SandboxEngineKind.WindowsContainer;
 
     /// <summary>Container desktop kinds offered when the container engine is pinned.</summary>
-    public IReadOnlyList<EnumOption<ContainerDesktopKind>> NewDesktopKindOptions { get; }
+    public ObservableCollection<EnumOption<ContainerDesktopKind>> NewDesktopKindOptions { get; }
 
     /// <summary>The desktop kind a new container sandbox gets (<see cref="SandboxRecipe.Desktop"/>).</summary>
     [ObservableProperty] private EnumOption<ContainerDesktopKind>? _newDesktopKindOption;
@@ -459,9 +459,14 @@ public sealed partial class MainViewModel : ObservableObject
 
         foreach (var engine in ordered)
         {
-            // Explain why process isolation is (not) offered.
+            // Explain why process isolation is (not) offered. The command proxy
+            // itself is always available; the container engine also needs an
+            // accepted image, so the policy decides its UI availability.
             var reasonKey = engine.Kind == SandboxEngineKind.WindowsContainer ? isolation.ReasonKey : null;
-            var option = new EngineOptionViewModel(engine, _l, reasonKey);
+            var available = engine.Kind == SandboxEngineKind.WindowsContainer
+                ? isolation.IsSupported
+                : engine.IsAvailable;
+            var option = new EngineOptionViewModel(engine, _l, reasonKey, available);
             option.PropertyChanged += OnEnginePropertyChanged;
             Engines.Add(option);
         }
@@ -494,8 +499,11 @@ public sealed partial class MainViewModel : ObservableObject
         var isolation = _isolation.Evaluate();
         foreach (var engine in _registry.Engines.OrderBy(engine => (int)engine.Kind))
         {
+            var available = engine.Kind == SandboxEngineKind.WindowsContainer
+                ? isolation.IsSupported
+                : engine.IsAvailable;
             var display = engine.Name;
-            if (!engine.IsAvailable)
+            if (!available)
             {
                 display = $"{engine.Name} — {_l["EngineUnavailable.Text"]}";
                 // A bare "Unavailable" says nothing; name the reason for the
@@ -506,7 +514,7 @@ public sealed partial class MainViewModel : ObservableObject
                 }
             }
 
-            NewEngineOptions.Add(new EngineSelectOption(engine.Kind, display, isEnabled: engine.IsAvailable));
+            NewEngineOptions.Add(new EngineSelectOption(engine.Kind, display, isEnabled: available));
         }
 
         NewEngineOption = NewEngineOptions.FirstOrDefault();

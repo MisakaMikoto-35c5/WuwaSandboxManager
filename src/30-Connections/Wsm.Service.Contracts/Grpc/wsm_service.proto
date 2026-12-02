@@ -36,6 +36,12 @@ message EnumerateReply {
   repeated string sandbox_ids = 1;
 }
 
+message SandboxEngineRequest {
+  // Wsm.Domain.ValueObjects.SandboxEngineKind numeric value
+  // (0 = HCS, 1 = Windows Sandbox, 2 = Windows Container).
+  int32 engine = 1;
+}
+
 message RuntimeReply {
   string sandbox_id = 1;
   string vm_id = 2;
@@ -75,6 +81,34 @@ message IpAddressesReply {
   repeated string ip_addresses = 1;
 }
 
+message CheckpointRequest {
+  string sandbox_id = 1;
+  string name = 2;
+  // 0 = FullState, 1 = Template (Wsm.Domain SandboxCheckpointType).
+  int32 type = 3;
+}
+
+message CheckpointReply {
+  string checkpoint_id = 1;
+  string name = 2;
+  int32 type = 3;
+  string state_path = 4;
+  int64 created_unix_ms = 5;
+}
+
+message CheckpointListReply {
+  repeated CheckpointReply checkpoints = 1;
+}
+
+message RestoreCheckpointRequest {
+  string sandbox_id = 1;
+  string checkpoint_id = 2;
+}
+
+message RestoreCheckpointReply {
+  string vm_id = 1;
+}
+
 message StartDesktopRequest {
   string sandbox_id = 1;
   // Optional explicit provider id override (e.g. "frame-buffer", "window-mirror");
@@ -85,6 +119,20 @@ message StartDesktopRequest {
   int32 kind = 3;
   // Present the desktop into the interactive user session immediately.
   bool present = 4;
+}
+
+message DesktopProvidersReply {
+  repeated string provider_ids = 1;
+}
+
+message AttachDesktopRequest {
+  string compute_system_id = 1;
+  string container_root = 2;
+}
+
+message DesktopInputRequest {
+  string sandbox_id = 1;
+  string command = 2;
 }
 
 message DesktopStatusReply {
@@ -105,6 +153,9 @@ message DesktopStatusReply {
 
 service WsmService {
   rpc Enumerate(google.protobuf.Empty) returns (EnumerateReply);
+  // Per-engine enumeration for the control-plane command proxies. The service
+  // owns every engine, so the caller only names the engine kind.
+  rpc EnumerateByEngine(SandboxEngineRequest) returns (EnumerateReply);
   rpc Start(StartRequest) returns (RuntimeReply);
   rpc Stop(SandboxIdRequest) returns (google.protobuf.Empty);
   rpc GetRuntime(SandboxIdRequest) returns (RuntimeReply);
@@ -116,6 +167,12 @@ service WsmService {
   rpc Execute(ExecuteRequest) returns (ExecuteReply);
   rpc MapFolder(MapFolderRequest) returns (google.protobuf.Empty);
   rpc GetIpAddresses(SandboxIdRequest) returns (IpAddressesReply);
+  rpc SaveCheckpoint(CheckpointRequest) returns (CheckpointReply);
+  rpc ListCheckpoints(SandboxIdRequest) returns (CheckpointListReply);
+  rpc RestoreCheckpoint(RestoreCheckpointRequest) returns (RestoreCheckpointReply);
+  // Reclaims the on-disk data owned by the instance's engine (HCS disks,
+  // container scratch, ...) after it has been stopped.
+  rpc DeleteData(SandboxIdRequest) returns (google.protobuf.Empty);
   // Starts (or adopts) the container desktop channel for a process-isolated
   // container and reports its status. The channel lives in this service process
   // (it owns the running container); presenting/ viewing stays client-side.
@@ -124,6 +181,11 @@ service WsmService {
   rpc StopDesktop(SandboxIdRequest) returns (google.protobuf.Empty);
   // Reports the container desktop channel's status without changing it.
   rpc GetDesktopStatus(SandboxIdRequest) returns (DesktopStatusReply);
+  rpc ListDesktopProviders(google.protobuf.Empty) returns (DesktopProvidersReply);
+  // Adopts a raw container compute system (the CLI's --compute-system/--container-root form).
+  rpc AttachDesktop(AttachDesktopRequest) returns (DesktopStatusReply);
+  rpc StopAttachedDesktop(AttachDesktopRequest) returns (google.protobuf.Empty);
+  rpc SendDesktopInput(DesktopInputRequest) returns (google.protobuf.Empty);
   // Asks the agent to shut down (used for a standalone console agent; an
   // SCM-installed service is stopped through the Service Control Manager
   // instead). The reply is sent before the process begins its exit.

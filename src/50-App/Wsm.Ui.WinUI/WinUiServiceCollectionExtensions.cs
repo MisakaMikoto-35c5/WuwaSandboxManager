@@ -1,12 +1,10 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Wsm.Application;
-using Wsm.Connection.ContainerDesktop;
 using Wsm.Connection.RemoteApp;
-using Wsm.Engine.Hcs;
-using Wsm.Engine.WindowsContainer;
-using Wsm.Engine.WindowsSandbox;
+using Wsm.Container.Images;
 using Wsm.Hcs.Layout;
+using Wsm.Host.Policy;
 using Wsm.Localization;
 using Wsm.Persistence;
 using Wsm.Service.Client;
@@ -15,9 +13,9 @@ using Wsm.Ui.WinUI.Localization;
 namespace Wsm.Ui.WinUI;
 
 /// <summary>
-/// Composition for the WinUI 3 host. Everything is registered through the
-/// standard <see cref="IServiceCollection"/>; there is no module discovery or
-/// convention-based registration.
+/// Composition for the WinUI 3 control plane. It registers only the application
+/// definition layer, the agent command proxies and image-preparation utilities;
+/// no real sandbox engine and no container desktop host live in this process.
 /// </summary>
 public static class WinUiServiceCollectionExtensions
 {
@@ -27,27 +25,26 @@ public static class WinUiServiceCollectionExtensions
             .AddConsole()
             .SetMinimumLevel(LogLevel.Warning));
 
+        var settings = UiSettingsStore.Load();
+        var configDataFolder = settings.ResolveConfigDataFolder();
+
         services.AddSandboxApplication();
-        services.AddHcsEngine();
-        services.AddWindowsSandboxEngine();
-        services.AddWindowsContainerEngine();
-        services.AddWsmServiceClient();
-        services.AddContainerDesktop();
+        services.AddAgentSandboxEngines(configDataFolder);
+        services.AddContainerImageServices();
+        services.AddMultiInstancePolicy();
         services.AddRemoteApp();
         services.AddWsmLocalization();
         services.AddSingleton<IAppLocalizer, AppLocalizer>();
 
-        // Resolve the config & data folder once, at startup, from the persisted
-        // user settings, then point both persistence and the HCS layout at it. A
-        // change persisted from the settings dialog takes effect after a relaunch.
-        var settings = UiSettingsStore.Load();
-        var configDataFolder = settings.ResolveConfigDataFolder();
+        // Definitions are read/written locally; the engine/VM host reads the same
+        // folder through its own --data argument. The HCS layout option is kept
+        // for the control plane's image-preparation policy.
         services.Configure<SandboxPersistenceOptions>(options => options.ConfigDataFolder = configDataFolder);
         services.Configure<HcsHostLayoutOptions>(options => options.SandboxDataFolder = configDataFolder);
 
-        // The process-isolation engine's base image (an imported Windows Server
-        // layer). Kept in the environment too so the engine and the isolation
-        // policy agree even before the options bind.
+        // The process-isolation base image (an imported Windows Server layer).
+        // Kept in the environment too so the image policy agrees even before the
+        // options bind.
         if (!string.IsNullOrWhiteSpace(settings.ContainerBaseImagePath))
         {
             services.Configure<WindowsContainerEngineOptions>(options =>

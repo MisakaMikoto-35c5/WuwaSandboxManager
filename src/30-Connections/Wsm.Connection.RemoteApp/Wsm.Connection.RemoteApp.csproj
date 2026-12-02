@@ -4,6 +4,8 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <RootNamespace>Wsm.Connection.RemoteApp</RootNamespace>
     <AssemblyName>Wsm.Connection.RemoteApp</AssemblyName>
+    <!-- Source-generated COM (ShellLinkShortcutWriter) emits unsafe marshalling code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Description>RemoteApp (RAIL) connection kit: generates the client .rdp document and presents the session through the stock Remote Desktop client (mstsc.exe), bridging the sandbox named pipe to loopback TCP when the guest is not reachable over TCP.</Description>
   </PropertyGroup>
 

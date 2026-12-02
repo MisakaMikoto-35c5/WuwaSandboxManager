@@ -4,15 +4,19 @@ using Wsm.Engines.Abstractions;
 namespace Wsm.Service.Client;
 
 /// <summary>
-/// Client for the resident WSM agent service, reached over the fixed control
-/// named pipe (<c>\\.\pipe\wsm-agent</c>) via gRPC. Exposes sandbox VM lifecycle
-/// plus in-guest operations. Failures surface as <c>Wsm.Domain</c> exceptions so
-/// callers handle the same types whether the work ran in-process or over the pipe.
+/// Control-plane client for the per-session tray proxy
+/// (<c>\\.\pipe\wsm-agent-user-&lt;session&gt;</c>) via gRPC. The tray forwards to
+/// the WsmAgent service or to its own owner host; the control plane never dials
+/// the engine pipe directly. Failures surface as <c>Wsm.Domain</c> exceptions.
 /// </summary>
 public interface IWsmServiceClient
 {
     /// <summary>Lists the ids of the sandboxes known to the service.</summary>
     Task<IReadOnlyList<Guid>> EnumerateAsync(CancellationToken ct = default);
+
+    /// <summary>Lists the running sandbox ids served by one engine on the service.</summary>
+    Task<IReadOnlyList<Guid>> EnumerateByEngineAsync(SandboxEngineKind engine, CancellationToken ct = default)
+        => EnumerateAsync(ct);
 
     /// <summary>Starts the sandbox <paramref name="id"/> and returns its live runtime.</summary>
     Task<SandboxRuntimeInfo> StartAsync(Guid id, SandboxConnectionMode mode, CancellationToken ct = default);
@@ -53,6 +57,23 @@ public interface IWsmServiceClient
     /// <summary>Returns the guest IP addresses for <paramref name="id"/>.</summary>
     Task<IReadOnlyList<string>> GetIpAddressesAsync(Guid id, CancellationToken ct = default);
 
+    /// <summary>Saves an engine checkpoint for <paramref name="id"/>.</summary>
+    Task<SandboxCheckpoint> SaveCheckpointAsync(
+        Guid id, string name, SandboxCheckpointType type, CancellationToken ct = default)
+        => Task.FromException<SandboxCheckpoint>(new NotSupportedException("Checkpoints require the WSM agent."));
+
+    /// <summary>Lists the engine checkpoints of <paramref name="id"/>.</summary>
+    Task<IReadOnlyList<SandboxCheckpoint>> ListCheckpointsAsync(Guid id, CancellationToken ct = default)
+        => Task.FromException<IReadOnlyList<SandboxCheckpoint>>(
+            new NotSupportedException("Checkpoints require the WSM agent."));
+
+    /// <summary>Restores a checkpoint and returns the resulting VM id (or <see cref="Guid.Empty"/>).</summary>
+    Task<Guid> RestoreCheckpointAsync(Guid id, Guid checkpointId, CancellationToken ct = default)
+        => Task.FromException<Guid>(new NotSupportedException("Checkpoints require the WSM agent."));
+
+    /// <summary>Reclaims the on-disk data owned by the instance's engine.</summary>
+    Task DeleteDataAsync(Guid id, CancellationToken ct = default) => Task.CompletedTask;
+
     /// <summary>
     /// Starts the container desktop channel for a process-isolated container (or
     /// adopts the live one) and reports its status. The channel runs in the agent
@@ -74,6 +95,25 @@ public interface IWsmServiceClient
     /// <summary>Reports the container desktop channel's status without changing it.</summary>
     Task<Wsm.Service.Contracts.ContainerDesktopStatus> GetDesktopStatusAsync(Guid id, CancellationToken ct = default);
 
+    /// <summary>Lists the desktop provider ids the agent can start.</summary>
+    Task<IReadOnlyList<string>> ListDesktopProvidersAsync(CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
+
+    /// <summary>Adopts a raw container compute system for the desktop channel.</summary>
+    Task<Wsm.Service.Contracts.ContainerDesktopStatus> AttachDesktopAsync(
+        string computeSystemId, string containerRoot, CancellationToken ct = default)
+        => Task.FromException<Wsm.Service.Contracts.ContainerDesktopStatus>(
+            new NotSupportedException("Raw desktop attach requires the WSM agent."));
+
+    /// <summary>Stops the desktop channel of an adopted raw container.</summary>
+    Task StopAttachedDesktopAsync(
+        string computeSystemId, string containerRoot, CancellationToken ct = default)
+        => Task.CompletedTask;
+
+    /// <summary>Sends a command to a live container desktop channel.</summary>
+    Task SendDesktopInputAsync(Guid id, string command, CancellationToken ct = default)
+        => Task.CompletedTask;
+
     /// <summary>
     /// Cheap availability probe: attempts a trivial RPC with a short timeout.
     /// Any failure (including no service listening) returns <c>false</c>; never throws.
@@ -89,9 +129,10 @@ public interface IWsmServiceClient
     Task ShutdownAsync(CancellationToken ct = default);
 
     /// <summary>
-    /// Probes the agent and, when it is absent, starts a standalone
-    /// (<c>--console</c>) agent process and waits for its pipe to come up.
-    /// Returns true when an agent answers afterwards. Never throws.
+    /// Probes the per-session tray proxy and, when it is absent, starts the tray
+    /// (proxy-only when the service is installed, otherwise the owner tray) and
+    /// waits for its pipe. Returns true when the proxy answers afterwards. Never
+    /// throws.
     /// </summary>
     Task<bool> EnsureAvailableAsync(string? dataFolder = null, CancellationToken ct = default);
 }

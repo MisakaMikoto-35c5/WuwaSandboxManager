@@ -52,6 +52,34 @@ public sealed class UiSettingsStoreTests
     }
 
     [Fact]
+    public void Load_normalizes_a_settings_file_without_quick_launch_apps()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "wsm-tests-" + Guid.NewGuid());
+        var path = Path.Combine(directory, "ui-settings.json");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            // Older settings files predate QuickLaunchApps; the source-generated
+            // JSON reader leaves the property null, which used to crash the WinUI
+            // manager while it enumerated the list.
+            File.WriteAllText(path, """{"CultureName":"en-US"}""");
+
+            var loaded = UiSettingsStore.Load(path);
+
+            Assert.Equal("en-US", loaded.CultureName);
+            Assert.NotNull(loaded.QuickLaunchApps);
+            Assert.Empty(loaded.QuickLaunchApps);
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+            {
+                Directory.Delete(directory, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public void Save_then_load_round_trips_the_config_data_folder()
     {
         var path = Path.Combine(Path.GetTempPath(), "wsm-tests-" + Guid.NewGuid(), "ui-settings.json");

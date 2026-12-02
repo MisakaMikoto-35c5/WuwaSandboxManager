@@ -1,4 +1,5 @@
 using Wsm.Domain.ValueObjects;
+using Wsm.Container.Images;
 using Wsm.Engine.WindowsContainer;
 using Wsm.Hcs.Storage;
 using Xunit;

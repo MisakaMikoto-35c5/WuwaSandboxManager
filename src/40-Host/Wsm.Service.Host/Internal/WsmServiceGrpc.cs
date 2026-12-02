@@ -59,6 +59,27 @@ public partial class WsmServiceGrpc : WsmService.WsmServiceBase
         }
     }
 
+    /// <summary>Lists the running sandboxes served by one engine.</summary>
+    public override async Task<EnumerateReply> EnumerateByEngine(
+        SandboxEngineRequest request, ServerCallContext context)
+    {
+        try
+        {
+            var engine = request.Engine.ToSandboxEngineKind();
+            var running = await _sandboxManager.ListRunningAsync(engine, context.CancellationToken);
+            return WsmServiceMapping.ToEnumerateReply(running.Select(SandboxInstanceId.From));
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
+    }
+
     /// <summary>Starts an existing instance and returns its runtime parameters.</summary>
     public override async Task<RuntimeReply> Start(StartRequest request, ServerCallContext context)
     {
@@ -249,6 +270,173 @@ public partial class WsmServiceGrpc : WsmService.WsmServiceBase
         });
 
         return Task.FromResult(new Empty());
+    }
+
+    /// <summary>Saves an engine checkpoint.</summary>
+    public override async Task<CheckpointReply> SaveCheckpoint(
+        CheckpointRequest request, ServerCallContext context)
+    {
+        try
+        {
+            var id = request.SandboxId.ToSandboxInstanceId();
+            var type = System.Enum.IsDefined(typeof(SandboxCheckpointType), request.Type)
+                ? (SandboxCheckpointType)request.Type
+                : throw new Wsm.Domain.Exceptions.SandboxValidationException(
+                    $"'{request.Type}' is not a valid checkpoint type.");
+            var checkpoint = await _sandboxManager.SaveCheckpointAsync(
+                id.Value, request.Name, type, context.CancellationToken);
+            return checkpoint.ToCheckpointReply();
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
+    }
+
+    /// <summary>Lists the engine checkpoints of an instance.</summary>
+    public override async Task<CheckpointListReply> ListCheckpoints(
+        SandboxIdRequest request, ServerCallContext context)
+    {
+        try
+        {
+            var id = request.SandboxId.ToSandboxInstanceId();
+            var checkpoints = await _sandboxManager.ListCheckpointsAsync(id.Value, context.CancellationToken);
+            return WsmServiceMapping.ToCheckpointListReply(checkpoints);
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
+    }
+
+    /// <summary>Restores an engine checkpoint.</summary>
+    public override async Task<RestoreCheckpointReply> RestoreCheckpoint(
+        RestoreCheckpointRequest request, ServerCallContext context)
+    {
+        try
+        {
+            var id = request.SandboxId.ToSandboxInstanceId();
+            if (!Guid.TryParse(request.CheckpointId, out var checkpointId) || checkpointId == Guid.Empty)
+            {
+                throw new Wsm.Domain.Exceptions.SandboxValidationException(
+                    $"'{request.CheckpointId}' is not a valid checkpoint id.");
+            }
+
+            var vmId = await _sandboxManager.RestoreCheckpointAsync(
+                id.Value, checkpointId, context.CancellationToken);
+            return new RestoreCheckpointReply { VmId = vmId.ToProto() };
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
+    }
+
+    /// <summary>Reclaims the on-disk data owned by the instance's engine.</summary>
+    public override async Task<Empty> DeleteData(SandboxIdRequest request, ServerCallContext context)
+    {
+        try
+        {
+            var id = request.SandboxId.ToSandboxInstanceId();
+            await _sandboxManager.DeleteDataAsync(id.Value, context.CancellationToken);
+            return new Empty();
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
+    }
+
+    /// <summary>Lists the desktop providers the service can start.</summary>
+    public override Task<DesktopProvidersReply> ListDesktopProviders(
+        Empty request, ServerCallContext context)
+    {
+        var reply = new DesktopProvidersReply();
+        reply.ProviderIds.AddRange(_containerDesktop.ProviderIds);
+        return Task.FromResult(reply);
+    }
+
+    /// <summary>Adopts a raw container compute system for the desktop channel.</summary>
+    public override async Task<DesktopStatusReply> AttachDesktop(
+        AttachDesktopRequest request, ServerCallContext context)
+    {
+        try
+        {
+            var session = await _containerDesktop.AttachAsync(
+                request.ComputeSystemId, request.ContainerRoot, context.CancellationToken);
+            return ToDesktopStatusReply(session);
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
+    }
+
+    /// <summary>Stops the desktop channel of a raw adopted container.</summary>
+    public override async Task<Empty> StopAttachedDesktop(
+        AttachDesktopRequest request, ServerCallContext context)
+    {
+        try
+        {
+            await _containerDesktop.StopAsync(
+                request.ComputeSystemId, request.ContainerRoot, context.CancellationToken);
+            return new Empty();
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
+    }
+
+    /// <summary>Sends a command to a live container desktop channel.</summary>
+    public override async Task<Empty> SendDesktopInput(
+        DesktopInputRequest request, ServerCallContext context)
+    {
+        try
+        {
+            var id = request.SandboxId.ToSandboxInstanceId();
+            await _containerDesktop.SendInputAsync(id, request.Command, context.CancellationToken);
+            return new Empty();
+        }
+        catch (Exception ex)
+        {
+            if (context.CancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+
+            throw new RpcException(WsmServiceStatus.ToStatus(ex));
+        }
     }
 
     /// <summary>

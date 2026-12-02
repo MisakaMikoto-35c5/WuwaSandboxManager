@@ -1,12 +1,20 @@
 {
   "profiles": {
-    "Wsm.Service.Host": {
+    "Wsm.Service.Host (console owner)": {
       "commandName": "Project",
-      "launchBrowser": true,
+      "commandLineArgs": "--console",
+      "launchBrowser": false,
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
-      },
-      "applicationUrl": "https://localhost:3063;http://localhost:3064"
+      }
+    },
+    "Wsm.Service.Host (user tray)": {
+      "commandName": "Project",
+      "commandLineArgs": "--user --no-elevate",
+      "launchBrowser": false,
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
     }
   }
 }

@@ -650,6 +650,21 @@ internal sealed class SandboxManager : ISandboxManager
     /// <summary>Interval between session-table polls while reclaiming. Settable from tests.</summary>
     internal TimeSpan SessionReclaimPollInterval { get; set; } = TimeSpan.FromMilliseconds(1500);
 
+    public async Task DeleteDataAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var instance = await GetRequiredAsync(id, cancellationToken).ConfigureAwait(false);
+        var engine = _selector.Select(RequestFor(instance));
+
+        try
+        {
+            await engine.DeleteDataAsync(instance.Id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (SandboxNotSupportedException)
+        {
+            // Engines without host-side storage have nothing to reclaim.
+        }
+    }
+
     public async Task<IReadOnlyList<string>> GetIpAddressesAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var instance = await GetRequiredAsync(id, cancellationToken).ConfigureAwait(false);

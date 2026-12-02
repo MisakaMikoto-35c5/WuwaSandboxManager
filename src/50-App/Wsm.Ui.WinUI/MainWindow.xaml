@@ -54,14 +54,14 @@
                             Style="{StaticResource AccentButtonStyle}"
                             Click="OnNewSandboxClick" />
                     <Button x:Uid="OpenButton" Content="Open" Click="OnOpenFileClick" />
-                    <Button x:Uid="RefreshButton" Content="Refresh" Command="{Binding RefreshCommand}" />
+                    <Button x:Uid="RefreshButton" Content="Refresh" Command="{x:Bind ViewModel.RefreshCommand, Mode=OneWay}" />
                     <Button x:Name="AppSettingsButton" Click="OnAppSettingsClick">
                         <FontIcon Glyph="&#xE713;" FontSize="16" />
                         <ToolTipService.ToolTip>
                             <ToolTip x:Uid="SettingsButton" Content="Settings" />
                         </ToolTipService.ToolTip>
                     </Button>
-                    <ProgressRing IsActive="{Binding IsBusy}" Width="20" Height="20" />
+                    <ProgressRing IsActive="{x:Bind ViewModel.IsBusy, Mode=OneWay}" Width="20" Height="20" />
                 </StackPanel>
             </Grid>
         </Border>
@@ -87,7 +87,7 @@
                                Style="{StaticResource SectionTitle}"
                                Margin="0" />
                     <Border Style="{StaticResource PillBorder}" Background="{StaticResource WsmAccentSoftBrush}">
-                        <TextBlock Text="{Binding Instances.Count}"
+                        <TextBlock Text="{x:Bind ViewModel.Instances.Count, Mode=OneWay}"
                                    FontSize="11"
                                    FontWeight="SemiBold"
                                    Foreground="{StaticResource WsmAccentBrush}" />
@@ -96,8 +96,8 @@
 
                 <ListView x:Name="InstanceList"
                           Grid.Row="1"
-                          ItemsSource="{Binding Instances}"
-                          SelectedItem="{Binding Selected, Mode=TwoWay}"
+                          ItemsSource="{x:Bind ViewModel.Instances, Mode=OneWay}"
+                          SelectedItem="{x:Bind ViewModel.Selected, Mode=TwoWay}"
                           SelectionMode="Single"
                           SelectionChanged="OnInstanceSelectionChanged">
                     <ListView.ItemTemplate>
@@ -138,7 +138,7 @@
                            TextWrapping="Wrap"
                            IsHitTestVisible="False"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                           Visibility="{Binding HasInstances, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
+                           Visibility="{x:Bind CollapsedWhen(ViewModel.HasInstances), Mode=OneWay}" />
 
                 <StackPanel Grid.Row="2" Orientation="Horizontal" Spacing="10">
                     <Button x:Name="MultiSelectToggleButton"
@@ -148,16 +148,16 @@
                     <Button x:Uid="DeleteSelectedButton"
                             Content="Delete selected"
                             Click="OnDeleteSelectedClick"
-                            IsEnabled="{Binding CanDeleteSelected}"
-                            Visibility="{Binding IsMultiSelectMode, Converter={StaticResource BoolToVisibility}}" />
+                            IsEnabled="{x:Bind ViewModel.CanDeleteSelected, Mode=OneWay}"
+                            Visibility="{x:Bind VisibleWhen(ViewModel.IsMultiSelectMode), Mode=OneWay}" />
                     <StackPanel Orientation="Horizontal"
                                 Spacing="4"
                                 VerticalAlignment="Center"
-                                Visibility="{Binding IsMultiSelectMode, Converter={StaticResource BoolToVisibility}}">
+                                Visibility="{x:Bind VisibleWhen(ViewModel.IsMultiSelectMode), Mode=OneWay}">
                         <TextBlock x:Uid="SelectedInstancesLabel"
                                    Text="Selected:"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
-                        <TextBlock Text="{Binding SelectedCount}"
+                        <TextBlock Text="{x:Bind ViewModel.SelectedCount, Mode=OneWay}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </StackPanel>
@@ -171,10 +171,10 @@
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
                            Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                           Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
+                           Visibility="{x:Bind CollapsedWhen(ViewModel.HasSelection), Mode=OneWay}" />
 
                 <ScrollViewer VerticalScrollBarVisibility="Auto"
-                              Visibility="{Binding HasSelection, Converter={StaticResource BoolToVisibility}}">
+                              Visibility="{x:Bind VisibleWhen(ViewModel.HasSelection), Mode=OneWay}">
                     <StackPanel Spacing="14" Padding="0,0,4,0">
                         <!-- Identity + state -->
                         <Border Style="{StaticResource SectionCard}">
@@ -184,19 +184,19 @@
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Spacing="8">
-                                    <TextBlock Text="{Binding Selected.Name}"
+                                    <TextBlock Text="{x:Bind ViewModel.Selected.Name, Mode=OneWay}"
                                                FontFamily="{StaticResource WsmDisplayFont}"
                                                FontSize="22"
                                                FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" />
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Border Style="{StaticResource PillBorder}" Background="{StaticResource WsmAccentSoftBrush}">
-                                            <TextBlock Text="{Binding Selected.TypeLabel}"
+                                            <TextBlock Text="{x:Bind ViewModel.Selected.TypeLabel, Mode=OneWay}"
                                                        FontSize="11"
                                                        FontWeight="SemiBold"
                                                        Foreground="{StaticResource WsmAccentBrush}" />
                                         </Border>
-                                        <TextBlock Text="{Binding Selected.ShortId}"
+                                        <TextBlock Text="{x:Bind ViewModel.Selected.ShortId, Mode=OneWay}"
                                                    FontFamily="{StaticResource WsmMonoFont}"
                                                    FontSize="11"
                                                    VerticalAlignment="Center"
@@ -204,8 +204,8 @@
                                     </StackPanel>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
-                                    <Ellipse Width="9" Height="9" Fill="{Binding Selected.StateBrush}" VerticalAlignment="Center" />
-                                    <TextBlock Text="{Binding Selected.StateLabel}"
+                                    <Ellipse Width="9" Height="9" Fill="{x:Bind ViewModel.Selected.StateBrush, Mode=OneWay}" VerticalAlignment="Center" />
+                                    <TextBlock Text="{x:Bind ViewModel.Selected.StateLabel, Mode=OneWay}"
                                                FontSize="12"
                                                VerticalAlignment="Center"
                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -215,19 +215,19 @@
 
                         <!-- Primary lifecycle actions -->
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button Content="{Binding Selected.PrimaryActionLabel}"
+                            <Button Content="{x:Bind ViewModel.Selected.PrimaryActionLabel, Mode=OneWay}"
                                     Style="{StaticResource AccentButtonStyle}"
                                     MinWidth="120"
-                                    Command="{Binding Selected.PrimaryActionCommand}"
-                                    IsEnabled="{Binding Selected.IsPrimaryEnabled}" />
+                                    Command="{x:Bind ViewModel.Selected.PrimaryActionCommand, Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.Selected.IsPrimaryEnabled, Mode=OneWay}" />
                             <Button x:Uid="DisconnectButton"
                                     Content="Disconnect"
-                                    Command="{Binding Selected.DisconnectCommand}"
-                                    Visibility="{Binding Selected.IsRunning, Converter={StaticResource BoolToVisibility}}" />
+                                    Command="{x:Bind ViewModel.Selected.DisconnectCommand, Mode=OneWay}"
+                                    Visibility="{x:Bind VisibleWhen(ViewModel.Selected.IsRunning), Mode=OneWay}" />
                             <Button x:Uid="StopButton"
                                     Content="Stop"
-                                    Command="{Binding Selected.StopCommand}"
-                                    Visibility="{Binding Selected.ShowStop, Converter={StaticResource BoolToVisibility}}" />
+                                    Command="{x:Bind ViewModel.Selected.StopCommand, Mode=OneWay}"
+                                    Visibility="{x:Bind VisibleWhen(ViewModel.Selected.ShowStop), Mode=OneWay}" />
                             <Button x:Uid="SandboxSettingsButton"
                                     Content="Sandbox settings"
                                     Click="OnInstanceSettingsClick" />
@@ -237,7 +237,7 @@
                              a program is what actually appears on screen. RAIL sessions
                              are presented by mstsc with a generated .rdp document. -->
                         <Border Style="{StaticResource SectionCard}"
-                                Visibility="{Binding Selected.RailMode, Converter={StaticResource BoolToVisibility}}">
+                                Visibility="{x:Bind VisibleWhen(ViewModel.Selected.RailMode), Mode=OneWay}">
                             <StackPanel Spacing="10">
                                 <TextBlock x:Uid="QuickLaunchSection" Text="Quick launch" Style="{StaticResource SectionTitle}" />
                                 <TextBlock x:Uid="QuickLaunchCaption"
@@ -245,7 +245,7 @@
                                            FontSize="11"
                                            TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                                <ItemsControl ItemsSource="{Binding Selected.QuickLaunchPrograms}">
+                                <ItemsControl ItemsSource="{x:Bind ViewModel.Selected.QuickLaunchPrograms, Mode=OneWay}">
                                     <ItemsControl.ItemsPanel>
                                         <ItemsPanelTemplate>
                                             <StackPanel Orientation="Horizontal" Spacing="8" />
@@ -253,8 +253,8 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:QuickLaunchProgram">
-                                            <Button Command="{Binding DataContext.Selected.LaunchProgramCommand, ElementName=Root}"
-                                                    CommandParameter="{x:Bind}">
+                                            <Button Click="OnLaunchProgramClick"
+                                                    Tag="{x:Bind}">
                                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                                     <FontIcon Glyph="{x:Bind Glyph}" FontSize="14" />
                                                     <TextBlock Text="{x:Bind DisplayName}" />
@@ -278,7 +278,7 @@
                              RDP listener, so its desktop is remoted over the
                              container desktop channel instead. -->
                         <Border Style="{StaticResource SectionCard}"
-                                Visibility="{Binding Selected.ShowContainerDesktop, Converter={StaticResource BoolToVisibility}}">
+                                Visibility="{x:Bind VisibleWhen(ViewModel.Selected.ShowContainerDesktop), Mode=OneWay}">
                             <StackPanel Spacing="10">
                                 <TextBlock x:Uid="ContainerDesktopSection" Text="Container desktop" Style="{StaticResource SectionTitle}" />
                                 <TextBlock x:Uid="ContainerDesktopCaption"
@@ -289,10 +289,10 @@
                                 <StackPanel Orientation="Horizontal" Spacing="8">
                                     <Button x:Uid="ContainerDesktopButton"
                                             Content="Desktop"
-                                            Command="{Binding Selected.OpenContainerDesktopCommand}" />
+                                            Command="{x:Bind ViewModel.Selected.OpenContainerDesktopCommand, Mode=OneWay}" />
                                     <Button x:Uid="ContainerWindowsButton"
                                             Content="Windows (RAIL)"
-                                            Command="{Binding Selected.OpenContainerWindowsCommand}" />
+                                            Command="{x:Bind ViewModel.Selected.OpenContainerWindowsCommand, Mode=OneWay}" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -307,16 +307,16 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Spacing="2">
                                         <TextBlock x:Uid="SummaryMemory" Text="Memory (MB)" Style="{StaticResource MetaText}" />
-                                        <TextBlock Text="{Binding Selected.MemoryMb}" FontSize="14" />
+                                        <TextBlock Text="{x:Bind ViewModel.Selected.MemoryMb, Mode=OneWay}" FontSize="14" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Spacing="2">
                                         <TextBlock x:Uid="SummaryCpu" Text="CPU cores" Style="{StaticResource MetaText}" />
-                                        <TextBlock Text="{Binding Selected.CpuCores}" FontSize="14" />
+                                        <TextBlock Text="{x:Bind ViewModel.Selected.CpuCores, Mode=OneWay}" FontSize="14" />
                                     </StackPanel>
                                 </Grid>
                                 <StackPanel Spacing="2">
                                     <TextBlock x:Uid="SummaryLocation" Text="Data location" Style="{StaticResource MetaText}" />
-                                    <TextBlock Text="{Binding Selected.SandboxFolder}"
+                                    <TextBlock Text="{x:Bind ViewModel.Selected.SandboxFolder, Mode=OneWay}"
                                                FontFamily="{StaticResource WsmMonoFont}"
                                                FontSize="12"
                                                TextTrimming="CharacterEllipsis"
@@ -324,12 +324,12 @@
                                 </StackPanel>
                                 <StackPanel Spacing="2">
                                     <TextBlock x:Uid="SummaryEngine" Text="Engine" Style="{StaticResource MetaText}" />
-                                    <TextBlock Text="{Binding Selected.EngineLabel}" FontSize="14" />
+                                    <TextBlock Text="{x:Bind ViewModel.Selected.EngineLabel, Mode=OneWay}" FontSize="14" />
                                 </StackPanel>
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Text="{Binding Selected.Status}"
+                        <TextBlock Text="{x:Bind ViewModel.Selected.Status, Mode=OneWay}"
                                    Margin="4,0,4,8"
                                    FontSize="12"
                                    TextWrapping="Wrap"
@@ -352,7 +352,7 @@
                 </Grid.ColumnDefinitions>
                 <Border Grid.Column="0" Width="3" CornerRadius="2" Background="{StaticResource WsmAccentBrush}" />
                 <TextBlock Grid.Column="1"
-                           Text="{Binding Status}"
+                           Text="{x:Bind ViewModel.Status, Mode=OneWay}"
                            FontSize="12"
                            TextWrapping="Wrap"
                            VerticalAlignment="Center" />
@@ -366,7 +366,7 @@
                        CloseButtonText="Close"
                        DefaultButton="Close">
             <StackPanel>
-                <TextBlock Text="{Binding Status}"
+                <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}"
                            Margin="0,0,0,8"
                            FontSize="12"
                            TextWrapping="Wrap"
@@ -380,8 +380,8 @@
                                    Style="{StaticResource FieldLabel}" />
                         <ComboBox x:Name="LanguageCombo"
                                   HorizontalAlignment="Stretch"
-                                  ItemsSource="{Binding Languages}"
-                                  SelectedItem="{Binding SelectedLanguage, Mode=TwoWay}"
+                                  ItemsSource="{x:Bind ViewModel.Languages, Mode=OneWay}"
+                                  SelectedItem="{x:Bind ViewModel.SelectedLanguage, Mode=TwoWay}"
                                   SelectionChanged="OnLanguageChanged">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:LanguageOption">
@@ -402,25 +402,25 @@
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                         <TextBlock x:Name="ContainerIsolationStatusText"
-                                   Text="{Binding ContainerIsolationStatus}"
+                                   Text="{x:Bind ViewModel.ContainerIsolationStatus, Mode=OneWay}"
                                    FontSize="12"
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                         <ComboBox x:Name="ContainerImageReferenceCombo"
                                   HorizontalAlignment="Stretch"
-                                  ItemsSource="{Binding ContainerImageOptions}"
+                                  ItemsSource="{x:Bind ViewModel.ContainerImageOptions, Mode=OneWay}"
                                   IsEditable="True"
-                                  Text="{Binding SelectedContainerImageReference, Mode=TwoWay}"
-                                  IsEnabled="{Binding CanDownloadContainerImage}">
+                                  Text="{x:Bind ViewModel.SelectedContainerImageReference, Mode=TwoWay}"
+                                  IsEnabled="{x:Bind ViewModel.CanDownloadContainerImage, Mode=OneWay}">
                             <ComboBox.ItemTemplate>
-                                <DataTemplate>
+                                <DataTemplate x:DataType="vm:ContainerImageOption">
                                     <StackPanel Padding="0,4" Spacing="1">
                                         <TextBlock>
-                                            <Run Text="{Binding DisplayName}" />
-                                            <Run Text="{Binding SizeText}"
+                                            <Run Text="{x:Bind DisplayName}" />
+                                            <Run Text="{x:Bind SizeText}"
                                                  Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                                         </TextBlock>
-                                        <TextBlock Text="{Binding Description}"
+                                        <TextBlock Text="{x:Bind Description}"
                                                    FontSize="11"
                                                    TextWrapping="Wrap"
                                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
@@ -434,16 +434,16 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <TextBox x:Name="ContainerImageFolderBox"
-                                     Text="{Binding ContainerImageFolder, Mode=TwoWay}"
-                                     IsEnabled="{Binding CanManageContainerImage}" />
+                                     Text="{x:Bind ViewModel.ContainerImageFolder, Mode=TwoWay}"
+                                     IsEnabled="{x:Bind ViewModel.CanManageContainerImage, Mode=OneWay}" />
                             <Button Grid.Column="1"
                                     x:Uid="BrowseButton"
                                     Content="Browse"
                                     Click="OnBrowseContainerImageFolder"
-                                    IsEnabled="{Binding CanManageContainerImage}" />
+                                    IsEnabled="{x:Bind ViewModel.CanManageContainerImage, Mode=OneWay}" />
                         </Grid>
                         <StackPanel Spacing="6"
-                                    Visibility="{Binding IsContainerImageInstalled, Converter={StaticResource BoolToVisibility}}">
+                                    Visibility="{x:Bind VisibleWhen(ViewModel.IsContainerImageInstalled), Mode=OneWay}">
                             <TextBlock x:Uid="ContainerImageInstalled"
                                        Text="This image is already downloaded."
                                        FontSize="12"
@@ -458,27 +458,27 @@
                                 <Button x:Name="UseContainerImageButton"
                                         x:Uid="ContainerImageUseButton"
                                         Content="Use image"
-                                        Command="{Binding UseContainerImageCommand}"
-                                        IsEnabled="{Binding CanUseContainerImage}" />
+                                        Command="{x:Bind ViewModel.UseContainerImageCommand, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanUseContainerImage, Mode=OneWay}" />
                                 <Button x:Name="PrepareContainerDesktopButton"
                                         x:Uid="ContainerDesktopPrepareButton"
                                         Content="Prepare desktop"
-                                        Command="{Binding PrepareContainerDesktopCommand}"
-                                        IsEnabled="{Binding CanUseContainerImage}" />
+                                        Command="{x:Bind ViewModel.PrepareContainerDesktopCommand, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanUseContainerImage, Mode=OneWay}" />
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button x:Uid="ContainerImageRedownloadButton"
                                         Content="Re-download"
-                                        Command="{Binding RedownloadContainerImageCommand}"
-                                        IsEnabled="{Binding CanManageContainerImage}" />
+                                        Command="{x:Bind ViewModel.RedownloadContainerImageCommand, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanManageContainerImage, Mode=OneWay}" />
                                 <Button x:Uid="ContainerImageDeleteButton"
                                         Content="Delete"
-                                        Command="{Binding DeleteContainerImageCommand}"
-                                        IsEnabled="{Binding CanManageContainerImage}" />
+                                        Command="{x:Bind ViewModel.DeleteContainerImageCommand, Mode=OneWay}"
+                                        IsEnabled="{x:Bind ViewModel.CanManageContainerImage, Mode=OneWay}" />
                             </StackPanel>
                         </StackPanel>
                         <StackPanel Spacing="6"
-                                    Visibility="{Binding IsContainerImageOccupied, Converter={StaticResource BoolToVisibility}}">
+                                    Visibility="{x:Bind VisibleWhen(ViewModel.IsContainerImageOccupied), Mode=OneWay}">
                             <TextBlock x:Uid="ContainerImageOccupiedHint"
                                        Text="This folder exists and is not a downloaded image. Pick another folder or delete it."
                                        FontSize="12"
@@ -487,39 +487,39 @@
                             <Button x:Uid="ContainerImageOccupiedDeleteButton"
                                     Content="Delete folder"
                                     HorizontalAlignment="Left"
-                                    Command="{Binding DeleteContainerImageCommand}"
-                                    IsEnabled="{Binding CanManageContainerImage}" />
+                                    Command="{x:Bind ViewModel.DeleteContainerImageCommand, Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanManageContainerImage, Mode=OneWay}" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button x:Uid="ContainerImageDownloadButton"
                                     Content="Download image"
-                                    Command="{Binding DownloadContainerImageCommand}"
-                                    IsEnabled="{Binding CanDownloadContainerImage}" />
+                                    Command="{x:Bind ViewModel.DownloadContainerImageCommand, Mode=OneWay}"
+                                    IsEnabled="{x:Bind ViewModel.CanDownloadContainerImage, Mode=OneWay}" />
                             <Button x:Uid="ContainerImageCancelButton"
                                     Content="Cancel"
-                                    Command="{Binding CancelContainerImageDownloadCommand}"
-                                    Visibility="{Binding IsContainerImageDownloading, Converter={StaticResource BoolToVisibility}}" />
+                                    Command="{x:Bind ViewModel.CancelContainerImageDownloadCommand, Mode=OneWay}"
+                                    Visibility="{x:Bind VisibleWhen(ViewModel.IsContainerImageDownloading), Mode=OneWay}" />
                         </StackPanel>
                         <ProgressBar Maximum="100"
-                                     Value="{Binding ContainerImageProgress, Mode=OneWay}"
-                                     IsIndeterminate="{Binding ContainerImageProgressIndeterminate}"
-                                     Visibility="{Binding IsContainerImageDownloading, Converter={StaticResource BoolToVisibility}}" />
-                        <TextBlock Text="{Binding ContainerImageProgressText}"
+                                     Value="{x:Bind ViewModel.ContainerImageProgress, Mode=OneWay}"
+                                     IsIndeterminate="{x:Bind ViewModel.ContainerImageProgressIndeterminate, Mode=OneWay}"
+                                     Visibility="{x:Bind VisibleWhen(ViewModel.IsContainerImageDownloading), Mode=OneWay}" />
+                        <TextBlock Text="{x:Bind ViewModel.ContainerImageProgressText, Mode=OneWay}"
                                    FontSize="11"
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                   Visibility="{Binding IsContainerImageDownloading, Converter={StaticResource BoolToVisibility}}" />
-                        <TextBlock Text="{Binding ContainerImageProgressDetailText}"
+                                   Visibility="{x:Bind VisibleWhen(ViewModel.IsContainerImageDownloading), Mode=OneWay}" />
+                        <TextBlock Text="{x:Bind ViewModel.ContainerImageProgressDetailText, Mode=OneWay}"
                                    FontSize="11"
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                   Visibility="{Binding IsContainerImageDownloading, Converter={StaticResource BoolToVisibility}}" />
+                                   Visibility="{x:Bind VisibleWhen(ViewModel.IsContainerImageDownloading), Mode=OneWay}" />
                         <TextBlock x:Uid="ContainerImageElevationHint"
                                    Text="Downloading requires an elevated app (restart elevated first)."
                                    FontSize="11"
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}"
-                                   Visibility="{Binding IsElevated, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
+                                   Visibility="{x:Bind CollapsedWhen(ViewModel.IsElevated), Mode=OneWay}" />
                     </StackPanel>
 
                     <!-- Routing engine -->
@@ -532,7 +532,7 @@
                                    FontSize="11"
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                        <ItemsControl ItemsSource="{Binding Engines}">
+                        <ItemsControl ItemsSource="{x:Bind ViewModel.Engines, Mode=OneWay}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:EngineOptionViewModel">
                                     <RadioButton GroupName="EngineGroup"
@@ -579,8 +579,8 @@
                                    Style="{StaticResource FieldLabel}" />
                         <ComboBox x:Name="RdpConnectorCombo"
                                   HorizontalAlignment="Stretch"
-                                  ItemsSource="{Binding RdpConnectors}"
-                                  SelectedItem="{Binding SelectedRdpConnector, Mode=TwoWay}"
+                                  ItemsSource="{x:Bind ViewModel.RdpConnectors, Mode=OneWay}"
+                                  SelectedItem="{x:Bind ViewModel.SelectedRdpConnector, Mode=TwoWay}"
                                   SelectionChanged="OnRdpConnectorChanged">
                             <ComboBox.ItemTemplate>
                                 <DataTemplate x:DataType="vm:RdpConnectorOption">
@@ -605,7 +605,7 @@
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <TextBox Text="{Binding ConfigDataFolder, Mode=OneWay}"
+                            <TextBox Text="{x:Bind ViewModel.ConfigDataFolder, Mode=OneWay}"
                                      IsReadOnly="True" />
                             <Button Grid.Column="1"
                                     x:Uid="BrowseButton"
@@ -624,7 +624,7 @@
                         <TextBlock x:Uid="EnvironmentSection"
                                    Text="Environment"
                                    Style="{StaticResource FieldLabel}" />
-                        <TextBlock Text="{Binding EnvironmentSummary}"
+                        <TextBlock Text="{x:Bind ViewModel.EnvironmentSummary, Mode=OneWay}"
                                    FontSize="12"
                                    TextWrapping="Wrap"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -632,7 +632,7 @@
                                 Content="Restart elevated"
                                 HorizontalAlignment="Left"
                                 Click="OnElevateClick"
-                                Visibility="{Binding IsElevated, Converter={StaticResource BoolToVisibility}, ConverterParameter=Invert}" />
+                                Visibility="{x:Bind CollapsedWhen(ViewModel.IsElevated), Mode=OneWay}" />
                     </StackPanel>
                 </StackPanel>
                 </ScrollViewer>
@@ -651,22 +651,22 @@
                 <TextBox x:Uid="CreateNameBox"
                          Header="Name"
                          PlaceholderText="My sandbox"
-                         Text="{Binding NewName, Mode=TwoWay}" />
+                         Text="{x:Bind ViewModel.NewName, Mode=TwoWay}" />
 
                 <StackPanel Spacing="6">
                     <TextBlock x:Uid="CreateTypeHeader" Text="Type" Style="{StaticResource FieldLabel}" />
-                    <RadioButtons SelectedIndex="{Binding NewTypeIndex, Mode=TwoWay}">
+                    <RadioButtons SelectedIndex="{x:Bind ViewModel.NewTypeIndex, Mode=TwoWay}">
                         <RadioButton x:Uid="CreateTypeRemoteApp" Content="RemoteApp (RAIL)" />
                         <RadioButton x:Uid="CreateTypeDesktop" Content="Full desktop" />
                     </RadioButtons>
                 </StackPanel>
 
                 <StackPanel Spacing="4"
-                            Visibility="{Binding IsNewRailMode, Converter={StaticResource BoolToVisibility}}">
+                            Visibility="{x:Bind VisibleWhen(ViewModel.IsNewRailMode), Mode=OneWay}">
                     <TextBox x:Uid="CreateRailProgramBox"
                              Header="Default RAIL program"
                              PlaceholderText="C:\Windows\explorer.exe"
-                             Text="{Binding NewRailProgram, Mode=TwoWay}" />
+                             Text="{x:Bind ViewModel.NewRailProgram, Mode=TwoWay}" />
                     <TextBlock x:Uid="RailProgramHint"
                                Text="The program a RAIL session launches. The WDAG guest has no desktop, so this is what appears."
                                FontSize="11"
@@ -677,8 +677,8 @@
                 <StackPanel Spacing="6">
                     <TextBlock x:Uid="CreateEngineHeader" Text="Engine" Style="{StaticResource FieldLabel}" />
                     <ComboBox HorizontalAlignment="Stretch"
-                              ItemsSource="{Binding NewEngineOptions}"
-                              SelectedItem="{Binding NewEngineOption, Mode=TwoWay}"
+                              ItemsSource="{x:Bind ViewModel.NewEngineOptions, Mode=OneWay}"
+                              SelectedItem="{x:Bind ViewModel.NewEngineOption, Mode=TwoWay}"
                               DropDownOpened="OnNewEngineDropDownOpened">
                         <ComboBox.ItemTemplate>
                             <DataTemplate x:DataType="vm:EngineSelectOption">
@@ -689,14 +689,14 @@
                 </StackPanel>
 
                 <StackPanel Spacing="6"
-                            Visibility="{Binding IsNewContainerEngine, Converter={StaticResource BoolToVisibility}}">
+                            Visibility="{x:Bind VisibleWhen(ViewModel.IsNewContainerEngine), Mode=OneWay}">
                     <TextBlock x:Uid="CreateDesktopHeader" Text="Container desktop" Style="{StaticResource FieldLabel}" />
                     <ComboBox HorizontalAlignment="Stretch"
-                              ItemsSource="{Binding NewDesktopKindOptions}"
-                              SelectedItem="{Binding NewDesktopKindOption, Mode=TwoWay}" />
+                              ItemsSource="{x:Bind ViewModel.NewDesktopKindOptions, Mode=OneWay}"
+                              SelectedItem="{x:Bind ViewModel.NewDesktopKindOption, Mode=TwoWay}" />
                     <CheckBox x:Uid="CreateDesktopPresentBox"
                               Content="Show the desktop in my session when the sandbox starts"
-                              IsChecked="{Binding NewDesktopPresent, Mode=TwoWay}" />
+                              IsChecked="{x:Bind ViewModel.NewDesktopPresent, Mode=TwoWay}" />
                 </StackPanel>
 
                 <Expander x:Uid="CreateResourcesExpander" Header="Resources">
@@ -707,20 +707,20 @@
                         </Grid.ColumnDefinitions>
                         <NumberBox x:Uid="CreateMemoryBox"
                                    Header="Memory (MB)"
-                                   Value="{Binding NewMemoryMb, Mode=TwoWay}"
+                                   Value="{x:Bind ViewModel.NewMemoryMb, Mode=TwoWay}"
                                    Minimum="2048"
                                    Maximum="262144"
                                    SpinButtonPlacementMode="Compact" />
                         <NumberBox Grid.Column="1"
                                    x:Uid="CreateCpuBox"
                                    Header="CPU cores"
-                                   Value="{Binding NewCpuCores, Mode=TwoWay}"
+                                   Value="{x:Bind ViewModel.NewCpuCores, Mode=TwoWay}"
                                    Minimum="1"
                                    Maximum="64"
                                    SpinButtonPlacementMode="Compact" />
                     </Grid>
                 </Expander>
-                <TextBlock Text="{Binding Status}"
+                <TextBlock Text="{x:Bind ViewModel.Status, Mode=OneWay}"
                            FontSize="12"
                            TextWrapping="Wrap"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -736,7 +736,7 @@
                        DefaultButton="Primary"
                        PrimaryButtonClick="OnSaveInstanceSettings">
             <StackPanel>
-                <TextBlock Text="{Binding Selected.Status}"
+                <TextBlock Text="{x:Bind ViewModel.Selected.Status, Mode=OneWay}"
                            Margin="0,0,0,8"
                            FontSize="12"
                            TextWrapping="Wrap"
@@ -747,10 +747,10 @@
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel Spacing="10">
                             <TextBlock x:Uid="IdentitySection" Text="Identity" Style="{StaticResource SectionTitle}" />
-                            <TextBox x:Uid="NameBox" Header="Name" Text="{Binding Selected.Name, Mode=TwoWay}" />
+                            <TextBox x:Uid="NameBox" Header="Name" Text="{x:Bind ViewModel.Selected.Name, Mode=TwoWay}" />
                             <StackPanel Spacing="2">
                                 <TextBlock x:Uid="EngineLabelHeader" Text="Engine" Style="{StaticResource FieldLabel}" />
-                                <TextBlock Text="{Binding Selected.EngineLabel}"
+                                <TextBlock Text="{x:Bind ViewModel.Selected.EngineLabel, Mode=OneWay}"
                                            FontSize="13"
                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                             </StackPanel>
@@ -773,14 +773,14 @@
                                 </Grid.ColumnDefinitions>
                                 <NumberBox x:Uid="MemoryBox"
                                            Header="Memory (MB)"
-                                           Value="{Binding Selected.MemoryMb, Mode=TwoWay}"
+                                           Value="{x:Bind ViewModel.Selected.MemoryMb, Mode=TwoWay}"
                                            Minimum="2048"
                                            Maximum="262144"
                                            SpinButtonPlacementMode="Compact" />
                                 <NumberBox Grid.Column="1"
                                            x:Uid="CpuBox"
                                            Header="CPU cores"
-                                           Value="{Binding Selected.CpuCores, Mode=TwoWay}"
+                                           Value="{x:Bind ViewModel.Selected.CpuCores, Mode=TwoWay}"
                                            Minimum="1"
                                            Maximum="64"
                                            SpinButtonPlacementMode="Compact" />
@@ -793,14 +793,14 @@
                                 <ComboBox x:Uid="NetworkingBox"
                                           Header="Networking"
                                           HorizontalAlignment="Stretch"
-                                          ItemsSource="{Binding Selected.NetworkingOptions}"
-                                          SelectedItem="{Binding Selected.SelectedNetworking, Mode=TwoWay}" />
+                                          ItemsSource="{x:Bind ViewModel.Selected.NetworkingOptions, Mode=OneWay}"
+                                          SelectedItem="{x:Bind ViewModel.Selected.SelectedNetworking, Mode=TwoWay}" />
                                 <ComboBox Grid.Column="1"
                                           x:Uid="VgpuBox"
                                           Header="Virtual GPU"
                                           HorizontalAlignment="Stretch"
-                                          ItemsSource="{Binding Selected.VgpuOptions}"
-                                          SelectedItem="{Binding Selected.SelectedVgpu, Mode=TwoWay}" />
+                                          ItemsSource="{x:Bind ViewModel.Selected.VgpuOptions, Mode=OneWay}"
+                                          SelectedItem="{x:Bind ViewModel.Selected.SelectedVgpu, Mode=TwoWay}" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -813,30 +813,30 @@
                                 <ComboBox x:Uid="TransportBox"
                                           Header="RDP transport"
                                           HorizontalAlignment="Stretch"
-                                          ItemsSource="{Binding Selected.TransportOptions}"
-                                          SelectedItem="{Binding Selected.SelectedTransport, Mode=TwoWay}" />
+                                          ItemsSource="{x:Bind ViewModel.Selected.TransportOptions, Mode=OneWay}"
+                                          SelectedItem="{x:Bind ViewModel.Selected.SelectedTransport, Mode=TwoWay}" />
                                 <TextBlock x:Uid="TransportHint"
                                            Text="Named pipe is fastest but allows a single session host-wide; use TCP to connect multiple sandboxes at once. TCP requires Networking enabled."
                                            FontSize="11"
                                            TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                             </StackPanel>
-                            <ToggleSwitch x:Uid="RailSwitch" Header="RemoteApp (RAIL) mode" IsOn="{Binding Selected.RailMode, Mode=TwoWay}" />
+                            <ToggleSwitch x:Uid="RailSwitch" Header="RemoteApp (RAIL) mode" IsOn="{x:Bind ViewModel.Selected.RailMode, Mode=TwoWay}" />
                             <StackPanel Spacing="4"
-                                        Visibility="{Binding Selected.RailMode, Converter={StaticResource BoolToVisibility}}">
+                                        Visibility="{x:Bind VisibleWhen(ViewModel.Selected.RailMode), Mode=OneWay}">
                                 <TextBox x:Uid="RailProgramBox"
                                          Header="Default RAIL program"
                                          PlaceholderText="C:\Windows\explorer.exe"
-                                         Text="{Binding Selected.RailProgram, Mode=TwoWay}" />
+                                         Text="{x:Bind ViewModel.Selected.RailProgram, Mode=TwoWay}" />
                                 <TextBlock x:Uid="RailProgramHint"
                                            Text="The program a RAIL session launches. The WDAG guest has no desktop, so this is what appears."
                                            FontSize="11"
                                            TextWrapping="Wrap"
                                            Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
                             </StackPanel>
-                            <ToggleSwitch x:Uid="FullScreenSwitch" Header="Full screen" IsOn="{Binding Selected.FullScreen, Mode=TwoWay}" />
-                            <ToggleSwitch x:Uid="ProtectedSwitch" Header="Protected client" IsOn="{Binding Selected.ProtectedClient, Mode=TwoWay}" />
-                            <ToggleSwitch x:Uid="RebootSwitch" Header="Allow guest reboot" IsOn="{Binding Selected.RebootSupport, Mode=TwoWay}" />
+                            <ToggleSwitch x:Uid="FullScreenSwitch" Header="Full screen" IsOn="{x:Bind ViewModel.Selected.FullScreen, Mode=TwoWay}" />
+                            <ToggleSwitch x:Uid="ProtectedSwitch" Header="Protected client" IsOn="{x:Bind ViewModel.Selected.ProtectedClient, Mode=TwoWay}" />
+                            <ToggleSwitch x:Uid="RebootSwitch" Header="Allow guest reboot" IsOn="{x:Bind ViewModel.Selected.RebootSupport, Mode=TwoWay}" />
                         </StackPanel>
                     </Border>
 
@@ -846,7 +846,7 @@
                             <TextBlock x:Uid="StorageSection" Text="Storage" Style="{StaticResource SectionTitle}" />
                             <StackPanel Spacing="4">
                                 <TextBlock x:Uid="SandboxFolderLabel" Text="Folder" Style="{StaticResource FieldLabel}" />
-                                <TextBlock Text="{Binding Selected.SandboxFolder}"
+                                <TextBlock Text="{x:Bind ViewModel.Selected.SandboxFolder, Mode=OneWay}"
                                            FontFamily="{StaticResource WsmMonoFont}"
                                            FontSize="12"
                                            TextWrapping="Wrap"
@@ -854,7 +854,7 @@
                             </StackPanel>
                             <NumberBox x:Uid="DiskSizeBox"
                                        Header="Disk size (MB, 0 = default)"
-                                       Value="{Binding Selected.DiskSizeMb, Mode=TwoWay}"
+                                       Value="{x:Bind ViewModel.Selected.DiskSizeMb, Mode=TwoWay}"
                                        Minimum="0"
                                        Maximum="1048576"
                                        SpinButtonPlacementMode="Compact" />
@@ -865,7 +865,7 @@
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel Spacing="10">
                             <TextBlock x:Uid="FoldersSection" Text="Mapped folders" Style="{StaticResource SectionTitle}" />
-                            <ItemsControl ItemsSource="{Binding Selected.MappedFolders}">
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.Selected.MappedFolders, Mode=OneWay}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vm:MappedFolderItem">
                                         <Grid ColumnSpacing="8" Padding="0,3">
@@ -885,8 +885,8 @@
                                             <Button Grid.Column="2"
                                                     x:Uid="RemoveButton"
                                                     Content="Remove"
-                                                    Command="{Binding DataContext.Selected.RemoveFolderCommand, ElementName=Root}"
-                                                    CommandParameter="{x:Bind}" />
+                                                    Click="OnRemoveFolderClick"
+                                                    Tag="{x:Bind}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -900,20 +900,20 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Uid="NewFolderBox"
                                          PlaceholderText="C:\path\to\host\folder"
-                                         Text="{Binding Selected.NewFolderHost, Mode=TwoWay}" />
+                                         Text="{x:Bind ViewModel.Selected.NewFolderHost, Mode=TwoWay}" />
                                 <CheckBox Grid.Column="1"
                                           x:Uid="NewFolderReadOnly"
                                           Content="Read only"
-                                          IsChecked="{Binding Selected.NewFolderReadOnly, Mode=TwoWay}" />
+                                          IsChecked="{x:Bind ViewModel.Selected.NewFolderReadOnly, Mode=TwoWay}" />
                                 <Button Grid.Column="2"
                                         x:Uid="AddButton"
                                         Content="Add"
-                                        Command="{Binding Selected.AddFolderCommand}" />
+                                        Command="{x:Bind ViewModel.Selected.AddFolderCommand, Mode=OneWay}" />
                                 <Button Grid.Column="3"
                                         x:Uid="MapNowButton"
                                         Content="Map now"
-                                        Command="{Binding Selected.MapNowCommand}"
-                                        Visibility="{Binding Selected.CanMapAtRuntime, Converter={StaticResource BoolToVisibility}}" />
+                                        Command="{x:Bind ViewModel.Selected.MapNowCommand, Mode=OneWay}"
+                                        Visibility="{x:Bind VisibleWhen(ViewModel.Selected.CanMapAtRuntime), Mode=OneWay}" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -922,7 +922,7 @@
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel Spacing="10">
                             <TextBlock x:Uid="LogonSection" Text="Logon commands" Style="{StaticResource SectionTitle}" />
-                            <ItemsControl ItemsSource="{Binding Selected.LogonCommands}">
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.Selected.LogonCommands, Mode=OneWay}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vo:LogonCommand">
                                         <Grid ColumnSpacing="8" Padding="0,3">
@@ -936,8 +936,8 @@
                                             <Button Grid.Column="1"
                                                     x:Uid="RemoveButton"
                                                     Content="Remove"
-                                                    Command="{Binding DataContext.Selected.RemoveLogonCommand, ElementName=Root}"
-                                                    CommandParameter="{x:Bind}" />
+                                                    Click="OnRemoveLogonClick"
+                                                    Tag="{x:Bind}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -949,11 +949,11 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Uid="NewLogonBox"
                                          PlaceholderText="cmd.exe /c echo hello"
-                                         Text="{Binding Selected.NewLogonCommand, Mode=TwoWay}" />
+                                         Text="{x:Bind ViewModel.Selected.NewLogonCommand, Mode=TwoWay}" />
                                 <Button Grid.Column="1"
                                         x:Uid="AddButton"
                                         Content="Add"
-                                        Command="{Binding Selected.AddLogonCommand}" />
+                                        Command="{x:Bind ViewModel.Selected.AddLogonCommand, Mode=OneWay}" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -967,7 +967,7 @@
                                        FontSize="11"
                                        TextWrapping="Wrap"
                                        Foreground="{ThemeResource TextFillColorTertiaryBrush}" />
-                            <ItemsControl ItemsSource="{Binding Selected.RailApps}">
+                            <ItemsControl ItemsSource="{x:Bind ViewModel.Selected.RailApps, Mode=OneWay}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="vo:RailApp">
                                         <Grid ColumnSpacing="8" Padding="0,3">
@@ -987,8 +987,8 @@
                                             <Button Grid.Column="2"
                                                     x:Uid="RemoveButton"
                                                     Content="Remove"
-                                                    Command="{Binding DataContext.Selected.RemoveRailAppCommand, ElementName=Root}"
-                                                    CommandParameter="{x:Bind}" />
+                                                    Click="OnRemoveRailAppClick"
+                                                    Tag="{x:Bind}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
@@ -1003,19 +1003,19 @@
                                 <TextBox x:Uid="NewRailAppNameBox"
                                          Width="96"
                                          PlaceholderText="Name"
-                                         Text="{Binding Selected.NewRailAppName, Mode=TwoWay}" />
+                                         Text="{x:Bind ViewModel.Selected.NewRailAppName, Mode=TwoWay}" />
                                 <TextBox Grid.Column="1"
                                          x:Uid="NewRailAppProgramBox"
                                          PlaceholderText="C:\path\to\app.exe"
-                                         Text="{Binding Selected.NewRailAppProgram, Mode=TwoWay}" />
+                                         Text="{x:Bind ViewModel.Selected.NewRailAppProgram, Mode=TwoWay}" />
                                 <TextBox Grid.Column="2"
                                          x:Uid="NewRailAppArgsBox"
                                          PlaceholderText="Arguments"
-                                         Text="{Binding Selected.NewRailAppArguments, Mode=TwoWay}" />
+                                         Text="{x:Bind ViewModel.Selected.NewRailAppArguments, Mode=TwoWay}" />
                                 <Button Grid.Column="3"
                                         x:Uid="AddButton"
                                         Content="Add"
-                                        Command="{Binding Selected.AddRailAppCommand}" />
+                                        Command="{x:Bind ViewModel.Selected.AddRailAppCommand, Mode=OneWay}" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -1026,21 +1026,21 @@
                             <TextBlock x:Uid="CheckpointsSection" Text="Checkpoints" Style="{StaticResource SectionTitle}" />
                             <ToggleSwitch x:Uid="CheckpointTemplateSwitch"
                                           Header="Save as template"
-                                          IsOn="{Binding Selected.CheckpointAsTemplate, Mode=TwoWay}" />
+                                          IsOn="{x:Bind ViewModel.Selected.CheckpointAsTemplate, Mode=TwoWay}" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button x:Uid="SaveCheckpointButton"
                                         Content="Save checkpoint"
-                                        Command="{Binding Selected.SaveCheckpointCommand}" />
+                                        Command="{x:Bind ViewModel.Selected.SaveCheckpointCommand, Mode=OneWay}" />
                                 <Button x:Uid="RefreshCheckpointsButton"
                                         Content="Refresh"
-                                        Command="{Binding Selected.RefreshCheckpointsCommand}" />
+                                        Command="{x:Bind ViewModel.Selected.RefreshCheckpointsCommand, Mode=OneWay}" />
                                 <Button x:Uid="RestoreCheckpointButton"
                                         Content="Restore selected"
-                                        Command="{Binding Selected.RestoreCheckpointCommand}" />
+                                        Command="{x:Bind ViewModel.Selected.RestoreCheckpointCommand, Mode=OneWay}" />
                             </StackPanel>
                             <ListView Height="140"
-                                      ItemsSource="{Binding Selected.Checkpoints}"
-                                      SelectedItem="{Binding Selected.SelectedCheckpoint, Mode=TwoWay}">
+                                      ItemsSource="{x:Bind ViewModel.Selected.Checkpoints, Mode=OneWay}"
+                                      SelectedItem="{x:Bind ViewModel.Selected.SelectedCheckpoint, Mode=TwoWay}">
                                 <ListView.ItemTemplate>
                                     <DataTemplate x:DataType="vo:SandboxCheckpoint">
                                         <StackPanel Orientation="Horizontal" Spacing="10" Padding="2">
@@ -1060,7 +1060,7 @@
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel Spacing="10">
                             <TextBlock x:Uid="RuntimeSection" Text="Runtime" Style="{StaticResource SectionTitle}" />
-                            <TextBlock Text="{Binding Selected.RuntimeSummary}"
+                            <TextBlock Text="{x:Bind ViewModel.Selected.RuntimeSummary, Mode=OneWay}"
                                        FontFamily="{StaticResource WsmMonoFont}"
                                        FontSize="12"
                                        TextWrapping="Wrap"
@@ -1073,9 +1073,9 @@
                                 </Grid.ColumnDefinitions>
                                 <TextBox x:Uid="ExecBox"
                                          PlaceholderText="Command to run inside the sandbox"
-                                         Text="{Binding Selected.ExecCommandText, Mode=TwoWay}" />
-                                <Button Grid.Column="1" x:Uid="ExecButton" Content="Run" Command="{Binding Selected.ExecuteCommand}" />
-                                <Button Grid.Column="2" x:Uid="RefreshIpButton" Content="Get IPs" Command="{Binding Selected.GetIpsCommand}" />
+                                         Text="{x:Bind ViewModel.Selected.ExecCommandText, Mode=TwoWay}" />
+                                <Button Grid.Column="1" x:Uid="ExecButton" Content="Run" Command="{x:Bind ViewModel.Selected.ExecuteCommand, Mode=OneWay}" />
+                                <Button Grid.Column="2" x:Uid="RefreshIpButton" Content="Get IPs" Command="{x:Bind ViewModel.Selected.GetIpsCommand, Mode=OneWay}" />
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -1084,7 +1084,7 @@
                     <Border Style="{StaticResource SectionCard}">
                         <StackPanel Spacing="10">
                             <TextBlock x:Uid="ManifestSection" Text="Manifest" Style="{StaticResource SectionTitle}" />
-                            <TextBlock Text="{Binding Selected.ManifestDisplay}"
+                            <TextBlock Text="{x:Bind ViewModel.Selected.ManifestDisplay, Mode=OneWay}"
                                        FontFamily="{StaticResource WsmMonoFont}"
                                        FontSize="12"
                                        TextWrapping="Wrap"
@@ -1092,11 +1092,11 @@
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button x:Uid="ShowManifestButton"
                                         Content="Show manifest"
-                                        IsEnabled="{Binding Selected.HasManifest}"
+                                        IsEnabled="{x:Bind ViewModel.Selected.HasManifest, Mode=OneWay}"
                                         Click="OnShowManifestClick" />
                                 <Button x:Uid="OpenManifestFolderButton"
                                         Content="Open containing folder"
-                                        IsEnabled="{Binding Selected.HasManifest}"
+                                        IsEnabled="{x:Bind ViewModel.Selected.HasManifest, Mode=OneWay}"
                                         Click="OnOpenManifestFolderClick" />
                             </StackPanel>
                         </StackPanel>
@@ -1139,14 +1139,14 @@
                 <TextBox x:Uid="AddAppNameBox"
                          Header="Name"
                          PlaceholderText="My tool"
-                         Text="{Binding NewGlobalAppName, Mode=TwoWay}" />
+                         Text="{x:Bind ViewModel.NewGlobalAppName, Mode=TwoWay}" />
                 <TextBox x:Uid="AddAppProgramBox"
                          Header="Program (path in the sandbox)"
                          PlaceholderText="C:\tools\app.exe"
-                         Text="{Binding NewGlobalAppProgram, Mode=TwoWay}" />
+                         Text="{x:Bind ViewModel.NewGlobalAppProgram, Mode=TwoWay}" />
                 <TextBox x:Uid="AddAppArgumentsBox"
                          Header="Arguments (optional)"
-                         Text="{Binding NewGlobalAppArguments, Mode=TwoWay}" />
+                         Text="{x:Bind ViewModel.NewGlobalAppArguments, Mode=TwoWay}" />
                 <TextBlock x:Uid="AddAppScopeHint"
                            Text="The application is added to the launch list for every sandbox. Sandbox-specific applications are managed in a sandbox's settings."
                            FontSize="11"
@@ -1167,8 +1167,13 @@
                 <ComboBox x:Name="ShortcutAppCombo"
                           x:Uid="ShortcutAppBox"
                           Header="Application"
-                          HorizontalAlignment="Stretch"
-                          DisplayMemberPath="DisplayName" />
+                          HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate x:DataType="vm:QuickLaunchProgram">
+                            <TextBlock Text="{x:Bind DisplayName}" />
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
                 <TextBox x:Name="ShortcutNameBox"
                          x:Uid="ShortcutNameBox"
                          Header="Shortcut name" />

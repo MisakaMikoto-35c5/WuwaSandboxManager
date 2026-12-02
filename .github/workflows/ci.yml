@@ -1,4 +1,4 @@
-﻿name: ci
+name: ci
 
 on:
   push:
@@ -58,16 +58,23 @@ jobs:
           -c Release -r win-x64 --self-contained true
           -o artifacts/connector
 
+      - name: Publish WsmAgent service/tray (Wsm.Service.Host.exe)
+        run: >
+          dotnet publish src/40-Host/Wsm.Service.Host/Wsm.Service.Host.csproj
+          -c Release -r win-x64 --self-contained true
+          -o artifacts/agent
+
       - name: Stage bundle
         shell: pwsh
         run: |
           Get-ChildItem artifacts -Recurse -Filter *.pdb | Remove-Item -Force
 
-          New-Item -ItemType Directory -Force artifacts/stage/bin/ui, artifacts/stage/bin/connector | Out-Null
+          New-Item -ItemType Directory -Force artifacts/stage/bin/ui, artifacts/stage/bin/connector, artifacts/stage/bin/agent | Out-Null
           Copy-Item artifacts/wsm/wsm.exe artifacts/stage/bin/
           Copy-Item artifacts/wsm-session/* artifacts/stage/bin/ -Recurse
           Copy-Item artifacts/ui/* artifacts/stage/bin/ui/ -Recurse
           Copy-Item artifacts/connector/* artifacts/stage/bin/connector/ -Recurse
+          Copy-Item artifacts/agent/* artifacts/stage/bin/agent/ -Recurse
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.md artifacts/stage/
 
           New-Item -ItemType Directory -Force artifacts/cli | Out-Null
@@ -80,7 +87,8 @@ jobs:
             'Management GUI : ui\Wsm.Ui.WinUI.exe',
             'CLI            : wsm.exe',
             'Session host   : wsm-session.exe',
-            'RDP connector  : connector\Wsm.Rdp.WinUI.exe'
+            'RDP connector  : connector\Wsm.Rdp.WinUI.exe',
+            'Service/tray   : agent\Wsm.Service.Host.exe (run --user as admin when no service is installed)'
           ) | Set-Content artifacts/stage/bin/README.txt -Encoding utf8
 
       - name: Install Inno Setup

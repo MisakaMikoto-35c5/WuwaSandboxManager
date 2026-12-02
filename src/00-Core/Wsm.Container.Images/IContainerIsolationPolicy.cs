@@ -1,4 +1,4 @@
-namespace Wsm.Engine.WindowsContainer;
+namespace Wsm.Container.Images;
 
 /// <summary>
 /// The outcome of evaluating whether <b>process isolation</b> (an HCS Argon

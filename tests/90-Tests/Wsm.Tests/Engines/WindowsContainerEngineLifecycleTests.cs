@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Wsm.Domain.Exceptions;
 using Wsm.Domain.ValueObjects;
+using Wsm.Container.Images;
 using Wsm.Engine.WindowsContainer;
 using Wsm.Engines.Abstractions;
 using Wsm.Hcs.Interop;

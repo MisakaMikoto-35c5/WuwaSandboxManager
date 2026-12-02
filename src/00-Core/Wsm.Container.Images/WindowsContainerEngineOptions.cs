@@ -1,4 +1,4 @@
-namespace Wsm.Engine.WindowsContainer;
+namespace Wsm.Container.Images;
 
 /// <summary>
 /// Configuration for the Windows container engine.

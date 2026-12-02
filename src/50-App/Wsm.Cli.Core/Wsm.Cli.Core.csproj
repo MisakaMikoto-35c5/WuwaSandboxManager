@@ -10,9 +10,9 @@
   <ItemGroup>
     <ProjectReference Include="..\..\00-Core\Wsm.Application\Wsm.Application.csproj" />
     <ProjectReference Include="..\..\00-Core\Wsm.Application.EngineSelection\Wsm.Application.EngineSelection.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.Hcs\Wsm.Engine.Hcs.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsSandbox\Wsm.Engine.WindowsSandbox.csproj" />
-    <ProjectReference Include="..\..\20-Engines\Wsm.Engine.WindowsContainer\Wsm.Engine.WindowsContainer.csproj" />
+    <ProjectReference Include="..\..\00-Core\Wsm.Container.Images\Wsm.Container.Images.csproj" />
+    <ProjectReference Include="..\..\10-Hcs\Wsm.Hcs.Layout\Wsm.Hcs.Layout.csproj" />
+    <ProjectReference Include="..\..\10-Hcs\Wsm.Hcs.Storage\Wsm.Hcs.Storage.csproj" />
     <ProjectReference Include="..\..\30-Connections\Wsm.Connection.ContainerDesktop\Wsm.Connection.ContainerDesktop.csproj" />
     <ProjectReference Include="..\..\30-Connections\Wsm.Service.Client\Wsm.Service.Client.csproj" />
     <ProjectReference Include="..\..\40-Host\Wsm.Localization\Wsm.Localization.csproj" />

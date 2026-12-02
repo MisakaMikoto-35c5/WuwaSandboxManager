@@ -79,7 +79,14 @@ public static class UiSettingsStore
             }
 
             var json = File.ReadAllText(actual);
-            return JsonSerializer.Deserialize(json, PersistenceJsonContext.Default.UiSettings) ?? UiSettings.Default;
+            var settings = JsonSerializer.Deserialize(json, PersistenceJsonContext.Default.UiSettings);
+            // Older settings files do not have every property (QuickLaunchApps was
+            // added later). The source-generated deserializer leaves a missing
+            // reference-type property null instead of keeping the initializer, so
+            // normalize the collections before callers enumerate them.
+            return settings is null
+                ? UiSettings.Default
+                : settings with { QuickLaunchApps = settings.QuickLaunchApps ?? Array.Empty<RailApp>() };
         }
         catch (IOException)
         {

@@ -18,11 +18,12 @@ public sealed partial class EngineOptionViewModel : ObservableObject
     private static readonly Color AvailableColor = Color.FromArgb(255, 0x3D, 0xD6, 0x8C);
     private static readonly Color UnavailableColor = Color.FromArgb(255, 0x9A, 0xA0, 0xA6);
 
-    public EngineOptionViewModel(ISandboxEngine engine, IAppLocalizer localizer, string? reasonKey = null)
+    public EngineOptionViewModel(
+        ISandboxEngine engine, IAppLocalizer localizer, string? reasonKey = null, bool? isAvailableOverride = null)
     {
         Name = engine.Name;
         Kind = engine.Kind;
-        IsAvailable = engine.IsAvailable;
+        IsAvailable = isAvailableOverride ?? engine.IsAvailable;
         IsProcessIsolation = engine.Kind == SandboxEngineKind.WindowsContainer;
         Capabilities = engine.Capabilities;
 
